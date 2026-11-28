@@ -192,6 +192,30 @@ function JourneyBar({ itin }: { itin: Itinerary }) {
   );
 }
 
+/* ── Toggle pill: same look as the Train / Bus / Jeepney buttons ─────────── */
+function TogglePill({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={onClick}
+      style={{
+        cursor: 'pointer', fontFamily: 'inherit',
+        fontSize: 14, fontWeight: 700, padding: '9px 18px',
+        borderRadius: 'var(--radius-pill)', transition: 'all 0.15s',
+        background: on ? C.accent : 'transparent',
+        color: on ? '#FFFFFF' : C.body,
+        border: `1.5px solid ${on ? C.accent : C.border}`,
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+      }}
+    >
+      {children}
+      {on && <Check size={14} strokeWidth={2} color="currentColor" />}
+    </button>
+  );
+}
+
 /* ── Micro label ──────────────────────────────────────────────────────────── */
 function Micro({ children, color, style }: { children: React.ReactNode; color?: string; style?: React.CSSProperties }) {
   return (
@@ -1232,23 +1256,21 @@ export default function Planner() {
                   <Micro color={rush ? C.ink : C.muted}>Rush hour {rush ? 'on' : 'off'} · 7–9 am · 5–7 pm</Micro>
                 </button>
 
-                {/* Beep card - adjusts fare display, doesn't change routing */}
-                <button onClick={toggleHasBeep} style={{ background: 'none', border: 'none', padding: 0, margin: '14px 0 0', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', flexShrink: 0 }}>
-                  <Micro color={hasBeep ? C.ink : C.muted}>
-                    {hasBeep
-                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Check size={11} strokeWidth={2.5} color="currentColor" /> I have a Beep card</span>
-                      : 'Paying cash / no Beep card'}
-                  </Micro>
-                </button>
-
-                {/* Student discount - adjusts fare display, never stacks discounts */}
-                <button onClick={toggleIsStudent} style={{ background: 'none', border: 'none', padding: 0, margin: '14px 0 0', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', flexShrink: 0 }}>
-                  <Micro color={isStudent ? C.ink : C.muted}>
+                {/* Fare options: Beep + student. Both only adjust the
+                    displayed fare, never the routing. */}
+                <div style={{ margin: '20px 0 0', flexShrink: 0 }}>
+                  <Micro>Fare options</Micro>
+                  <div style={{ display: 'flex', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
+                    <TogglePill on={hasBeep} onClick={toggleHasBeep}>Beep card</TogglePill>
+                    <TogglePill on={isStudent} onClick={toggleIsStudent}>Student</TogglePill>
+                  </div>
+                  <p style={{ margin: '8px 0 0', fontSize: 12, color: C.muted }}>
+                    {hasBeep ? 'Fares at Beep price' : 'Paying cash'}
                     {isStudent
-                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Check size={11} strokeWidth={2.5} color="currentColor" /> I&apos;m a student · {Math.round(FARE_CONFIG.student.railRate * 100)}% rail · {Math.round(FARE_CONFIG.student.roadRate * 100)}% jeep &amp; bus</span>
-                      : 'Student discount off'}
-                  </Micro>
-                </button>
+                      ? ` · student ${Math.round(FARE_CONFIG.student.railRate * 100)}% rail, ${Math.round(FARE_CONFIG.student.roadRate * 100)}% jeep & bus (bring school ID)`
+                      : ''}
+                  </p>
+                </div>
 
                 {/* Language - English / Taglish, key strings only */}
                 <button onClick={toggleLang} style={{ background: 'none', border: 'none', padding: 0, margin: '14px 0 0', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', flexShrink: 0 }}>
