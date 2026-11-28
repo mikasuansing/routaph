@@ -21,6 +21,7 @@
 
 import { useEffect } from 'react';
 import { captureError } from '@/lib/monitoring';
+import { BRAND } from '@/lib/brand';
 
 const C = {
   bg:     'var(--color-bg)',
@@ -43,7 +44,7 @@ export default function Error({
     // Sentry (when NEXT_PUBLIC_SENTRY_DSN is set — see lib/monitoring.ts)
     // captures this; logging here too so it shows up in Vercel's own
     // function logs even before a DSN is configured.
-    console.error('Routa route error:', error);
+    console.error(`${BRAND.name} route error:`, error);
     captureError(error, { boundary: 'app/error.tsx' });
   }, [error]);
 
@@ -59,7 +60,7 @@ export default function Error({
           fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800,
           letterSpacing: '-0.02em', color: C.accent,
         }}>
-          Routa<span style={{ color: C.ink }}>.</span>
+          {BRAND.name}<span style={{ color: C.ink }}>.</span>
         </span>
 
         <h1 style={{

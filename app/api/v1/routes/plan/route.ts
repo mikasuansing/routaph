@@ -81,17 +81,21 @@ export async function POST(req: NextRequest) {
     // non-fatal
   }
 
-  // Log search via service-role (fire-and-forget, never blocks the response)
-  try {
-    const { supabaseServer } = await import('@/lib/supabase/server');
-    await supabaseServer.from('search_logs').insert({
-      origin_geohash: ohash,
-      dest_geohash:   dhash,
-      preference:     preference ?? null,
-      result_count:   itineraries.length,
-    });
-  } catch {
-    // non-fatal
+  // Anonymous aggregate count only (migration 013): +1 for the station the
+  // best route boards at and the station it ends at, bucketed by Manila
+  // hour. No coordinates, no IP, no per-search row. The old per-search
+  // search_logs insert is gone. Non-fatal: a failed count never blocks a plan.
+  const rides = itineraries[0].legs.filter(l => l.type === 'ride');
+  if (rides.length > 0) {
+    try {
+      const { supabaseServer } = await import('@/lib/supabase/server');
+      await supabaseServer.rpc('increment_search_count', {
+        p_origin_stop_id: rides[0].from.id,
+        p_dest_stop_id:   rides[rides.length - 1].to.id,
+      });
+    } catch {
+      // non-fatal
+    }
   }
 
   return ok(itineraries);

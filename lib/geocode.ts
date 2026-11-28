@@ -20,18 +20,19 @@ export type ReverseGeocode = {
 };
 
 /**
- * Cache grid, in decimal places. Five places is roughly 1.1 m — finer than
- * a dropped pin is meaningful — so rounding here collapses the many
- * near-identical lookups a dragging map produces into one cache entry.
+ * Cache grid, in decimal places. Four places is roughly 11 m: still the
+ * same street address, but coarse enough that the cache key isn't an exact
+ * point someone stood on (privacy page: "no stored location history").
+ * Rounding also collapses the near-identical lookups a dragging map makes.
  */
-const GRID_DP = 5;
+const GRID_DP = 4;
 
 /** Street addresses effectively never change; the cache is what keeps us
  *  inside Nominatim's rate limit. */
-export const GEOCODE_CACHE_TTL_SEC = 60 * 60 * 24 * 30;
+export const GEOCODE_CACHE_TTL_SEC = 60 * 60 * 24 * 7;
 
 export function geocodeCacheKey(lat: number, lng: number): string {
-  return `geo:rev:v1:${lat.toFixed(GRID_DP)}:${lng.toFixed(GRID_DP)}`;
+  return `geo:rev:v2:${lat.toFixed(GRID_DP)}:${lng.toFixed(GRID_DP)}`;
 }
 
 /** Coordinates as a last-resort label — never pretty, but never a lie. */

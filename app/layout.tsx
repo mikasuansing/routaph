@@ -1,13 +1,16 @@
 import './globals.css';
 import { ThemeProvider, ThemeToggle } from './providers';
 import { ServiceWorker } from './components/ServiceWorker';
+import { BRAND, BRAND_FULL_TITLE } from '@/lib/brand';
 
+// Name, tagline and description live in lib/brand.ts so a rename is one
+// file. The manifest link is added automatically by app/manifest.ts.
 export const metadata = {
-  title: 'Routa — Metro Manila Commute Intelligence',
-  description: 'Plan Metro Manila commutes across MRT, LRT, bus, and jeepney — fares, ETAs, and live trip tracking.',
-  manifest: '/manifest.webmanifest',
+  title: BRAND_FULL_TITLE,
+  description: BRAND.description,
+  applicationName: BRAND.name,
   icons: { icon: '/icon.svg', apple: '/apple-touch-icon.png' },
-  appleWebApp: { title: 'Routa', statusBarStyle: 'black-translucent' },
+  appleWebApp: { title: BRAND.name, statusBarStyle: 'black-translucent' },
 };
 
 export const viewport = {

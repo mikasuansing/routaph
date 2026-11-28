@@ -19,7 +19,7 @@
  * "which side to exit" hint for the FINAL leg of a trip.
  */
 
-import { haversineKm } from '@/lib/routing/utils';
+import { haversineKm } from './utils';
 
 type Entrance = { lat: number; lng: number; label: string };
 
@@ -34,35 +34,47 @@ function entrancesFor(lat: number, lng: number): { east: Entrance; west: Entranc
   };
 }
 
-// MRT-3 station centroids, matching supabase/seed/002_rail_lines.sql exactly.
-const MRT3_STATIONS: Record<string, { lat: number; lng: number }> = {
-  'Taft Avenue (MRT)': { lat: 14.5395, lng: 120.9985 },
-  'Magallanes':        { lat: 14.5401, lng: 121.0038 },
-  'Ayala':             { lat: 14.5487, lng: 121.0279 },
-  'Buendia':           { lat: 14.5536, lng: 121.0347 },
-  'Guadalupe':         { lat: 14.5658, lng: 121.0469 },
-  'Ortigas (MRT)':     { lat: 14.5876, lng: 121.0583 },
-  'Shaw Blvd':         { lat: 14.5811, lng: 121.0543 },
-  'Boni':              { lat: 14.5762, lng: 121.0477 },
-  'Cubao (MRT)':       { lat: 14.6228, lng: 121.0526 },
-  'GMA-Kamuning':      { lat: 14.6378, lng: 121.0484 },
-  'Quezon Ave (MRT)':  { lat: 14.6449, lng: 121.0403 },
-  'North Avenue':      { lat: 14.6521, lng: 121.0322 },
+/**
+ * MRT-3 station centroids by STOP ID (not name, so station renames can't
+ * silently break this; they already had once). Coordinates mirror the live
+ * DB / seed (OSM relation 109159).
+ */
+const MRT3_STATIONS: Record<number, { lat: number; lng: number }> = {
+  201: { lat: 14.651694, lng: 121.032633 }, // North Avenue
+  202: { lat: 14.642449, lng: 121.038645 }, // Quezon Avenue
+  203: { lat: 14.635333, lng: 121.043275 }, // GMA-Kamuning
+  204: { lat: 14.619478, lng: 121.051057 }, // Cubao
+  213: { lat: 14.607541, lng: 121.056574 }, // Santolan-Annapolis
+  205: { lat: 14.587341, lng: 121.056519 }, // Ortigas
+  206: { lat: 14.581102, lng: 121.053408 }, // Shaw Boulevard
+  207: { lat: 14.573093, lng: 121.047644 }, // Boni
+  208: { lat: 14.566719, lng: 121.045438 }, // Guadalupe
+  209: { lat: 14.553952, lng: 121.033684 }, // Buendia
+  210: { lat: 14.548755, lng: 121.027540 }, // Ayala
+  211: { lat: 14.541743, lng: 121.019050 }, // Magallanes
+  212: { lat: 14.537597, lng: 121.001890 }, // Taft Avenue
 };
+
+export const MRT3_LINE_NAME = 'MRT-3';
 
 export type NearestEntrance = { lat: number; lng: number; label: string };
 
+/** The ride leg the rider just got off (minimal duck type). */
+export type AlightedFrom = { type: string; line?: { name: string }; to?: { id: number } } | undefined;
+
 /**
- * For an MRT-3 station, returns the entrance (east/west of EDSA) closer to
- * the given destination. Returns null for anything not in the MRT-3 list —
- * callers should fall back to the stop's own centroid, unchanged.
+ * When the rider has just got off MRT-3, returns the entrance (east/west of
+ * EDSA) closer to their destination. Returns null for anything else: other
+ * lines, bus stops, or no previous ride. Callers fall back to the stop's
+ * own centroid, unchanged.
  */
 export function nearestStationEntrance(
-  stationName: string,
+  alightedFrom: AlightedFrom,
   destLat: number,
   destLng: number,
 ): NearestEntrance | null {
-  const station = MRT3_STATIONS[stationName];
+  if (alightedFrom?.type !== 'ride' || alightedFrom.line?.name !== MRT3_LINE_NAME) return null;
+  const station = alightedFrom.to ? MRT3_STATIONS[alightedFrom.to.id] : undefined;
   if (!station) return null;
 
   const { east, west } = entrancesFor(station.lat, station.lng);

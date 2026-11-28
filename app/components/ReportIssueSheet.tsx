@@ -92,13 +92,19 @@ export function ReportIssueButton({ stopId, routeId, contextLabel }: {
             value={note}
             onChange={e => setNote(e.target.value.slice(0, 200))}
             placeholder="Details (optional)"
+            aria-describedby="report-issue-privacy"
             rows={2}
             style={{
               width: '100%', resize: 'none', fontFamily: 'inherit', fontSize: 13,
               padding: 10, borderRadius: 10, border: '1px solid var(--color-border)',
-              background: 'var(--color-surface)', color: 'var(--color-ink)', marginBottom: 10,
+              background: 'var(--color-surface)', color: 'var(--color-ink)', marginBottom: 4,
             }}
           />
+          {/* Stored: route/stop, issue type, this optional text and a
+              timestamp. Nothing else - no location, no account. */}
+          <p id="report-issue-privacy" style={{ margin: '0 0 10px', fontSize: 11, color: 'var(--color-muted)' }}>
+            Please don&apos;t include personal details.
+          </p>
           {status === 'failed' && (
             <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--color-error)' }}>
               Couldn&apos;t send — check your connection and try again.

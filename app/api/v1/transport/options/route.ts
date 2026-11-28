@@ -2,12 +2,13 @@ import { type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { Errors, ok } from '@/lib/api/envelope';
 import { haversineKm } from '@/lib/routing/utils';
+import { BRAND } from '@/lib/brand';
 
 export const dynamic = 'force-dynamic';
 
 const DISCLAIMER =
   'Estimated fare only — not an official or live quote. Subject to surge pricing and availability. ' +
-  'Routa does not process payment or guarantee accuracy.';
+  `${BRAND.name} does not process payment or guarantee accuracy.`;
 
 const STATIC_PROVIDERS = [
   {

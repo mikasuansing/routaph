@@ -56,6 +56,16 @@ const WEIGHTS: Record<Objective, Weights> = {
   cheapest:         { timeFactor: 0.3,  transferPenalty: 3,  fareFactor: 2    },
 };
 
+/**
+ * Walking is never discounted. `cheapest` weights time at 0.3x so a slower
+ * ride can win on fare, but applying that to walking made a 1.3 km walk
+ * look nearly free and the planner offered it. Riders feel every minute on
+ * foot (heat, rain, crossing EDSA), so walk minutes always count in full.
+ */
+function walkWeight(w: Weights): number {
+  return Math.max(w.timeFactor, 1);
+}
+
 // ---------------------------------------------------------------------------
 // Rush-hour congestion (time-dependent routing, §7.3)
 // Road modes crawl in EDSA traffic; rail keeps its own right-of-way and only
@@ -112,6 +122,11 @@ interface PQItem {
   prev: PQItem | null;
   prevEdge: GraphEdge | null;
   prevLineId: number | null;
+  /**
+   * True once the egress walk from this stop to the actual destination has
+   * been added to `g`. Only a finished item may end the search.
+   */
+  finished?: true;
 }
 
 class MinHeap {
@@ -161,7 +176,8 @@ class MinHeap {
 function search(
   graph: TransitGraph,
   originStopId: number,
-  destStopIds: Set<number>,
+  /** Candidate alighting stops -> walking minutes from that stop to the destination. */
+  destEgressMin: Map<number, number>,
   destLat: number,
   destLng: number,
   w: Weights,
@@ -200,13 +216,28 @@ function search(
 
   while (pq.size > 0) {
     const cur = pq.pop()!;
+
+    // A finished item carries the full door-to-door cost, egress walk
+    // included, so the first one popped is the true optimum.
+    if (cur.finished) return cur;
+
     const stateKey = `${cur.stopId}:${cur.currentLineId ?? 'x'}`;
 
     if (visited.has(stateKey) && visited.get(stateKey)! <= cur.g) continue;
     visited.set(stateKey, cur.g);
 
-    // Only accept destination after at least one edge — prevents terminating at origin
-    if (destStopIds.has(cur.stopId) && cur.prev !== null) return cur;
+    // Reaching a candidate stop does NOT end the search: the walk from it to
+    // the real destination still has to be paid. Returning here used to let
+    // MRT-3 Cubao -> Ayala stop one station early at Buendia and walk 0.88 km,
+    // because Buendia is popped before Ayala and the walk was never costed.
+    // Instead, queue a finished item priced with the egress walk and keep
+    // searching; it wins only if nothing cheaper turns up first.
+    // (prev !== null prevents terminating at the origin.)
+    const egressMin = destEgressMin.get(cur.stopId);
+    if (egressMin !== undefined && cur.prev !== null) {
+      const g = cur.g + egressMin * walkWeight(w);
+      pq.push({ ...cur, g, f: g, finished: true });
+    }
 
     const node = graph.nodes.get(cur.stopId);
     if (!node) continue;
@@ -267,7 +298,7 @@ function search(
         // Use -1 to distinguish "was on a vehicle, now walking" from null "at origin"
         // so the next boarding correctly increments the transfer counter
         const newLineId = cur.currentLineId !== null ? -1 : null;
-        const addedCost = edge.timeMin * w.timeFactor;
+        const addedCost = edge.timeMin * walkWeight(w);
         const ng = cur.g + addedCost;
         const f = ng + heuristic(edge.toStopId);
 
@@ -462,7 +493,7 @@ export function planRoute(graph: TransitGraph, query: PlanQuery): Itinerary[] {
 
   if (originCandidates.length === 0 || destCandidates.length === 0) return [];
 
-  const destStopIds = new Set(destCandidates.map(c => c.stop.id));
+  const destEgressMin = new Map(destCandidates.map(c => [c.stop.id, walkMinutes(c.distKm)]));
 
   const results: Itinerary[] = [];
   const seen = new Set<string>(); // deduplicate by (first-stop, last-stop, line-sequence)
@@ -485,8 +516,8 @@ export function planRoute(graph: TransitGraph, query: PlanQuery): Itinerary[] {
     for (const { stop: oStop, distKm: accessDist } of originCandidates) {
       // Seed the search with the access-walk cost so farther origin stops
       // are correctly penalised relative to closer ones.
-      const initialG = walkMinutes(accessDist) * w.timeFactor;
-      const result = search(graph, oStop.id, destStopIds, destLat, destLng, w, initialG, excludeLineSet, excludeModeSet, rideMult, flood);
+      const initialG = walkMinutes(accessDist) * walkWeight(w);
+      const result = search(graph, oStop.id, destEgressMin, destLat, destLng, w, initialG, excludeLineSet, excludeModeSet, rideMult, flood);
       if (!result) continue;
 
       if (!best || result.g < best.g) {
@@ -557,8 +588,8 @@ export function planRoute(graph: TransitGraph, query: PlanQuery): Itinerary[] {
       let bestDestStop: Stop | null = null;
 
       for (const { stop: oStop, distKm: accessDist } of originCandidates) {
-        const initialG = walkMinutes(accessDist) * w.timeFactor;
-        const result = search(graph, oStop.id, destStopIds, destLat, destLng, w, initialG, without, excludeModeSet, rideMult, flood);
+        const initialG = walkMinutes(accessDist) * walkWeight(w);
+        const result = search(graph, oStop.id, destEgressMin, destLat, destLng, w, initialG, without, excludeModeSet, rideMult, flood);
         if (!result) continue;
         if (!best || result.g < best.g) {
           best = result;
