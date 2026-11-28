@@ -2,8 +2,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { TRIP_STORAGE_KEY } from '@/lib/trip/types';
-import { checkLastTrain, formatClockTime, type LastTrainCheck } from '@/lib/routing/lastTrain';
-import { beepAdjustedFare, beepAdjustedTotalFare } from '@/lib/routing/beepFare';
+import { checkLastTrain, lastTrainMessage, missesLastTrain, worstLastTrainCheck } from '@/lib/routing/lastTrain';
+import { riderFare, riderTotalFare } from '@/lib/routing/beepFare';
+import { FARE_CONFIG, fareTableRows } from '@/lib/routing/fareConfig';
 import { suggestJeepneyCorridor } from '@/lib/routing/jeepneySuggest';
 import { nearestStationEntrance } from '@/lib/routing/stationEntrances';
 import { ReportIssueButton } from '@/app/components/ReportIssueSheet';
@@ -14,8 +15,10 @@ import { Settings, MapPin, X, ArrowUpRight, ArrowLeftRight, ArrowUpDown, AlertTr
 import { ModeIcon } from '@/app/components/TransitIcons';
 import { addBasemap, type Basemap } from '@/lib/mapTiles';
 import type { Mode } from '@/lib/routing/types';
+import { BRAND } from '@/lib/brand';
 
 const BEEP_STORAGE_KEY = 'parapo:has_beep';
+const STUDENT_STORAGE_KEY = 'parapo:is_student';
 
 /*
  * Planner - the primary commuter dashboard.
@@ -73,13 +76,9 @@ function SignboardChip({ label, shade }: { label: string; shade: string }) {
   );
 }
 
-const FARE_REF: [string, string][] = [
-  ['MRT-3', '₱6 min · ₱0.48/km ½-price'],
-  ['LRT-2', '₱8 min · ₱0.46/km ½-price'],
-  ['LRT-1', '₱16.25 min · ₱1.47/km'],
-  ['Bus', '₱18 first 5 km · ₱2.98/km'],
-  ['Jeepney', '₱14 first 4 km · ₱2.00/km'],
-];
+// Settings fare table: derived from the central fare config so it can't
+// drift from the numbers the planner actually charges.
+const FARE_REF: [string, string][] = fareTableRows();
 
 // Stop catalog comes from /api/v1/catalog/stops so pick lists always match
 // the routable network (F4). Never hardcode stops here.
@@ -106,11 +105,15 @@ type Screen = 'home' | 'loading' | 'results' | 'detail';
 type ModeFilter = 'all' | 'train' | 'bus' | 'jeepney';
 type ModeGroup = 'train' | 'bus' | 'jeepney';
 
-const MODE_GROUPS: { key: ModeGroup; label: string; engineModes: string[]; icon: Mode }[] = [
+// Launch coverage is LRT-1, LRT-2, MRT-3 and the EDSA Carousel. Jeepney
+// data is thin (two corridors) and has no schedule, so it ships as Beta and
+// OFF by default; the rider can opt in from Settings. Nothing is deleted.
+const MODE_GROUPS: { key: ModeGroup; label: string; engineModes: string[]; icon: Mode; beta?: true }[] = [
   { key: 'train', label: 'Train', engineModes: ['mrt', 'lrt'], icon: 'mrt' },
   { key: 'bus', label: 'Bus', engineModes: ['bus'], icon: 'bus' },
-  { key: 'jeepney', label: 'Jeepney', engineModes: ['jeepney'], icon: 'jeepney' },
+  { key: 'jeepney', label: 'Jeepney', engineModes: ['jeepney'], icon: 'jeepney', beta: true },
 ];
+const DEFAULT_ENABLED_MODES: Record<ModeGroup, boolean> = { train: true, bus: true, jeepney: false };
 
 const MY_LOCATION = 'My location';
 // Basemap (lib/mapTiles.ts): OpenFreeMap Positron (light) / Dark (dark).
@@ -147,10 +150,15 @@ function arriveAt(durationMin: number): string {
     .toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
 }
 
-/* Worst-first: a "closed" line always outranks a "final call" for display */
-function worstLastTrainCheck(checks: LastTrainCheck[]): LastTrainCheck | null {
-  if (checks.length === 0) return null;
-  return checks.find(c => c.status === 'closed') ?? checks[0];
+/*
+ * A route that can't be finished before its last train is still shown (the
+ * rider may be planning ahead) but never ahead of one that works tonight.
+ * Stable sort: order within each group is the engine's ranking.
+ */
+function rankByLastTrain<T extends { legs: Parameters<typeof missesLastTrain>[0] }>(itins: T[], now: Date = new Date()): T[] {
+  const ok = itins.filter(i => !missesLastTrain(i.legs, now));
+  const missed = itins.filter(i => missesLastTrain(i.legs, now));
+  return [...ok, ...missed];
 }
 
 /* Transport combination, e.g. "MRT-3 → EDSA Carousel" */
@@ -447,8 +455,14 @@ export default function Planner() {
       return saved === null ? true : saved === 'true';
     } catch { return true; }
   });
+  // Student discount: off by default, remembered on this device only.
+  const [isStudent, setIsStudent] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try { return localStorage.getItem(STUDENT_STORAGE_KEY) === 'true'; } catch { return false; }
+  });
+  const farePrefs = { hasBeep, isStudent };
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
-  const [enabledModes, setEnabledModes] = useState<Record<ModeGroup, boolean>>({ train: true, bus: true, jeepney: true });
+  const [enabledModes, setEnabledModes] = useState<Record<ModeGroup, boolean>>(DEFAULT_ENABLED_MODES);
   const [itineraries, setItineraries] = useState<Itinerary[]>([]);
   const [selected, setSelected] = useState<Itinerary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -491,6 +505,14 @@ export default function Planner() {
     setHasBeep(prev => {
       const next = !prev;
       try { localStorage.setItem(BEEP_STORAGE_KEY, String(next)); } catch { /* noop */ }
+      return next;
+    });
+  }
+
+  function toggleIsStudent() {
+    setIsStudent(prev => {
+      const next = !prev;
+      try { localStorage.setItem(STUDENT_STORAGE_KEY, String(next)); } catch { /* noop */ }
       return next;
     });
   }
@@ -858,7 +880,7 @@ export default function Planner() {
         setJeepneyFallback(suggestJeepneyCorridor(origin[0], origin[1], dest[0], dest[1]));
         setFormOpen(true); setScreen('home'); return;
       }
-      setItineraries(json.data ?? []);
+      setItineraries(rankByLastTrain(json.data ?? []));
       setScreen('results');
     } catch {
       setError('Network error - check your connection.'); setFormOpen(true); setScreen('home');
@@ -957,7 +979,7 @@ export default function Planner() {
               boxShadow: 'var(--shadow-sm)',
             }}>
               <span style={{ fontFamily: DISPLAY, fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em', color: C.accent }}>
-                Routa<span style={{ color: C.ink }}>.</span>
+                {BRAND.name}<span style={{ color: C.ink }}>.</span>
               </span>
               <div style={{ width: 1, height: 14, background: C.border }} />
               {disruptions === null ? (
@@ -1189,7 +1211,16 @@ export default function Planner() {
                           }}
                         >
                           <ModeIcon mode={g.icon} size={15} color="currentColor" bg={on ? C.accent : C.card} />
-                          {g.label}{on && <Check size={14} strokeWidth={2} color="currentColor" />}
+                          {g.label}
+                          {g.beta && (
+                            <span style={{
+                              fontSize: 9, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase',
+                              padding: '2px 6px', borderRadius: 'var(--radius-pill)',
+                              border: `1px solid ${on ? '#FFFFFF' : C.border}`,
+                              color: on ? '#FFFFFF' : C.muted,
+                            }}>Beta</span>
+                          )}
+                          {on && <Check size={14} strokeWidth={2} color="currentColor" />}
                         </button>
                       );
                     })}
@@ -1210,6 +1241,15 @@ export default function Planner() {
                   </Micro>
                 </button>
 
+                {/* Student discount - adjusts fare display, never stacks discounts */}
+                <button onClick={toggleIsStudent} style={{ background: 'none', border: 'none', padding: 0, margin: '14px 0 0', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', flexShrink: 0 }}>
+                  <Micro color={isStudent ? C.ink : C.muted}>
+                    {isStudent
+                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Check size={11} strokeWidth={2.5} color="currentColor" /> I&apos;m a student · {Math.round(FARE_CONFIG.student.railRate * 100)}% rail · {Math.round(FARE_CONFIG.student.roadRate * 100)}% jeep &amp; bus</span>
+                      : 'Student discount off'}
+                  </Micro>
+                </button>
+
                 {/* Language - English / Taglish, key strings only */}
                 <button onClick={toggleLang} style={{ background: 'none', border: 'none', padding: 0, margin: '14px 0 0', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', flexShrink: 0 }}>
                   <Micro color={C.muted}>{lang === 'tl' ? 'Wika: Taglish' : 'Language: English'} · {lang === 'tl' ? 'Switch to English' : 'Switch sa Taglish'}</Micro>
@@ -1227,10 +1267,17 @@ export default function Planner() {
                     ))}
                   </div>
                   <p style={{ margin: '12px 0 0', fontSize: 11, color: C.muted, lineHeight: 1.6 }}>
-                    LTFRB/DOTr-approved · per boarding, not per segment ·
-                    MRT-3 &amp; LRT-2 include the 50% DOTr discount (since Mar 23, 2026; LRT-1 not covered)
+                    Estimates only · LTFRB/DOTr rates · per boarding, not per segment ·
+                    MRT-3 &amp; LRT-2 include the 50% DOTr discount (since Mar 23, 2026; LRT-1 not covered) ·
+                    students: 50% rail (single-journey ticket), 20% jeepney &amp; bus (RA 11314), never stacked ·
+                    fare rules v{FARE_CONFIG.version}
                   </p>
                 </div>
+
+                {/* Privacy - plain-language page */}
+                <a href="/privacy" style={{ margin: '22px 0 0', flexShrink: 0, fontSize: 13, fontWeight: 700, color: C.accent, textDecoration: 'none' }}>
+                  Privacy · no accounts, no location history
+                </a>
               </div>
             </Sheet>
           )}
@@ -1300,9 +1347,9 @@ export default function Planner() {
                     <p style={{ fontSize: 13, color: C.muted }}>Try a different filter or stops farther apart.</p>
                   </div>
                 ) : filtered.map((itin, idx) => {
-                  const displayFare = beepAdjustedTotalFare(itin.legs.filter(l => l.type === 'ride') as RideLeg[], hasBeep);
+                  const displayFare = riderTotalFare(itin.legs.filter(l => l.type === 'ride') as RideLeg[], farePrefs);
                   // Don't claim "cheapest" when another shown route is cheaper
-                  const minFare = Math.min(...filtered.map(x => beepAdjustedTotalFare(x.legs.filter(l => l.type === 'ride') as RideLeg[], hasBeep)));
+                  const minFare = Math.min(...filtered.map(x => riderTotalFare(x.legs.filter(l => l.type === 'ride') as RideLeg[], farePrefs)));
                   // An alternative is a different way to make the trip, not the
                   // winner of an objective - labelling it "Fastest" would be a lie.
                   const objLabel = itin.alternative
@@ -1311,11 +1358,12 @@ export default function Planner() {
                       ? 'Alternative'
                       : OBJ_LABEL[itin.objective] ?? itin.objective;
                   const worstRail = worstLastTrainCheck(checkLastTrain(itin.legs));
+                  const missed = worstRail?.status === 'closed';
                   return (
                   <button key={idx} onClick={() => { setSelected(itin); setScreen('detail'); }}
                     style={{ display: 'block', width: '100%', background: C.card, border: `1px solid ${C.border}`, borderRadius: 'var(--radius-lg)', padding: '16px 18px', marginBottom: 12, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
                   >
-                    <Micro color={C.accent}>Route {idx + 1} ({objLabel})</Micro>
+                    <Micro color={missed ? C.error : C.accent}>Route {idx + 1} ({missed ? 'Misses last train' : objLabel})</Micro>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 6 }}>
                       <span className="tnum" style={{ fontFamily: NUMERAL, fontSize: 'var(--text-4xl)', fontWeight: 800, color: C.ink, letterSpacing: '-0.01em', lineHeight: 1 }}>
                         {itin.totalDurationMin}<span style={{ fontFamily: 'inherit', fontSize: 15, fontWeight: 600, color: C.muted }}> min</span>
@@ -1342,9 +1390,7 @@ export default function Planner() {
                         margin: '10px 0 0', fontSize: 12, fontWeight: 700,
                         color: worstRail.status === 'closed' ? C.error : C.accent,
                       }}>
-                        {worstRail.status === 'closed'
-                          ? `⚠ Last train has left - ${worstRail.lineName} closed at ${formatClockTime(worstRail.closesAt)}`
-                          : `⏰ You'll just make the last train - ${worstRail.lineName} boards ~${formatClockTime(worstRail.boardsAt)}`}
+                        {lastTrainMessage(worstRail)}
                       </p>
                     )}
                   </button>
@@ -1374,7 +1420,7 @@ export default function Planner() {
           : `https://waze.com/ul?q=${encodeURIComponent(destName + ' Metro Manila')}&navigate=yes&utm_source=parapo`;
         const worstRailCheck = worstLastTrainCheck(checkLastTrain(selected.legs));
         const selectedRideLegs = selected.legs.filter(l => l.type === 'ride') as RideLeg[];
-        const selectedDisplayFare = beepAdjustedTotalFare(selectedRideLegs, hasBeep);
+        const selectedDisplayFare = riderTotalFare(selectedRideLegs, farePrefs);
 
         return (
           <>
@@ -1426,7 +1472,7 @@ export default function Planner() {
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <span className="tnum" style={{ fontFamily: NUMERAL, fontSize: 'var(--text-3xl)', fontWeight: 800, color: C.accent, letterSpacing: '-0.01em' }}>₱{selectedDisplayFare.toFixed(2)}</span>
-                    <p style={{ margin: '4px 0 0', fontSize: 12, color: C.muted }}>per person{hasBeep ? ' · Beep' : ' · cash'}</p>
+                    <p style={{ margin: '4px 0 0', fontSize: 12, color: C.muted }}>estimate · per person{hasBeep ? ' · Beep' : ' · cash'}{isStudent ? ' · student' : ''}</p>
                   </div>
                 </div>
 
@@ -1439,9 +1485,9 @@ export default function Planner() {
                     color: '#FFFFFF',
                   }}>
                     <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.5 }}>
-                      {worstRailCheck.status === 'closed'
-                        ? `⚠ Last train has left - ${worstRailCheck.lineName} closed at ${formatClockTime(worstRailCheck.closesAt)}. This route won't work right now.`
-                        : `⏰ You'll just make the last train - ${worstRailCheck.lineName} boards ~${formatClockTime(worstRailCheck.boardsAt)} (closes ${formatClockTime(worstRailCheck.closesAt)}).`}
+                      {lastTrainMessage(worstRailCheck)}{worstRailCheck.status === 'closed'
+                        ? '. This route can\'t be completed tonight.'
+                        : '. Times are estimates; confirm at the station.'}
                     </p>
                   </div>
                 )}
@@ -1453,7 +1499,7 @@ export default function Planner() {
                     if (leg.type === 'walk') {
                       const jeep = suggestJeepneyCorridor(leg.fromLat, leg.fromLng, leg.toLat, leg.toLng);
                       const isFinalLeg = i === selected.legs.length - 1;
-                      const entrance = isFinalLeg ? nearestStationEntrance(leg.fromName, leg.toLat, leg.toLng) : null;
+                      const entrance = isFinalLeg ? nearestStationEntrance(selected.legs[i - 1], leg.toLat, leg.toLng) : null;
                       return (
                       <div key={i}>
                         <div style={{ display: 'flex', gap: 14 }}>
@@ -1491,7 +1537,7 @@ export default function Planner() {
                     // is misleading - show board/alight stops instead. The leg's
                     // travel time still rolls into the overall trip ETA above.
                     const noSchedule = ride.mode === 'jeepney';
-                    const beepFare = beepAdjustedFare(ride, hasBeep);
+                    const beepFare = riderFare(ride, farePrefs);
                     const outages = ride.mode === 'mrt'
                       ? [...(accessibilityByStop[ride.from.id] ?? []), ...(accessibilityByStop[ride.to.id] ?? [])]
                           .filter(a => a.status === 'out_of_service')
@@ -1542,7 +1588,7 @@ export default function Planner() {
                 </div>
 
                 {/* Fare breakdown - receipt typography */}
-                <Micro>{t(lang, 'fare_breakdown')}{!hasBeep ? ' (cash / no Beep card)' : ''}</Micro>
+                <Micro>{t(lang, 'fare_breakdown')}{!hasBeep ? ' (cash / no Beep card)' : ''}{isStudent ? ' (student)' : ''}</Micro>
                 <div style={{ margin: '14px 0 0', display: 'flex', flexDirection: 'column', gap: 12 }}>
                   {selected.legs.map((leg, i) => {
                     if (leg.type === 'walk') return (
@@ -1552,7 +1598,7 @@ export default function Planner() {
                       </div>
                     );
                     const ride = leg as RideLeg;
-                    const beepFare = beepAdjustedFare(ride, hasBeep);
+                    const beepFare = riderFare(ride, farePrefs);
                     return (
                       <div key={i}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14 }}>

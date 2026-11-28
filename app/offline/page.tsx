@@ -1,6 +1,7 @@
 import Link from 'next/link';
+import { BRAND, pageTitle } from '@/lib/brand';
 
-export const metadata = { title: 'Offline — Routa' };
+export const metadata = { title: pageTitle('Offline') };
 
 const C = {
   bg:     'var(--color-bg)',
@@ -32,7 +33,7 @@ export default function OfflinePage() {
           fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800,
           letterSpacing: '-0.02em', color: C.accent,
         }}>
-          Routa<span style={{ color: C.ink }}>.</span>
+          {BRAND.name}<span style={{ color: C.ink }}>.</span>
         </span>
 
         <h1 style={{

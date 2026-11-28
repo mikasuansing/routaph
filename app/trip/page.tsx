@@ -14,6 +14,8 @@ import { useTheme } from '@/app/providers';
 import { Check, Circle, AlertTriangle, LocateFixed } from 'lucide-react';
 import { ModeIcon } from '@/app/components/TransitIcons';
 import { addBasemap, type Basemap } from '@/lib/mapTiles';
+import { BRAND } from '@/lib/brand';
+import { checkLastTrain, lastTrainMessage, worstLastTrainCheck, type LegLike } from '@/lib/routing/lastTrain';
 
 /** Keyless OpenMapTiles vector tiles (ODbL) - see ADR 0004. */
 const VECTOR_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -63,6 +65,7 @@ const C = {
   ink: 'var(--color-ink)',
   accent: 'var(--color-accent)',
   onPrimary: 'var(--color-on-primary)',
+  error: 'var(--color-error)',
 };
 
 const GLOBAL = `
@@ -665,7 +668,7 @@ function TripScreen() {
   const signalStale = position !== null && nowTick - position.timestamp > SIGNAL_STALE_MS;
 
   const finalEntrance = isLastLeg && currentLeg?.type === 'walk'
-    ? nearestStationEntrance(currentLeg.fromName, currentLeg.toLat, currentLeg.toLng)
+    ? nearestStationEntrance(itinerary.legs[currentLegIndex - 1], currentLeg.toLat, currentLeg.toLng)
     : null;
 
   const distKm = position ? distToNextStop(position, itinerary, currentLegIndex) : null;
@@ -706,6 +709,14 @@ function TripScreen() {
   const arriveClock = new Date(nowTick + remainingMin * 60_000)
     .toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
 
+  // Last-train warning for the rail legs still AHEAD of the rider. The
+  // current leg is replaced by its remaining time: if it's the train they're
+  // already on, it no longer matters when that line's last train leaves.
+  const upcomingLegs: LegLike[] = currentLeg
+    ? [{ type: 'walk', durationMin: eta ?? currentLeg.durationMin }, ...itinerary.legs.slice(currentLegIndex + 1)]
+    : [];
+  const lastTrain = status === 'active' ? worstLastTrainCheck(checkLastTrain(upcomingLegs, new Date(nowTick))) : null;
+
   const wazeUrl = originalDest
     ? `https://waze.com/ul?ll=${originalDest.lat},${originalDest.lng}&navigate=yes&utm_source=parapo`
     : null;
@@ -732,7 +743,7 @@ function TripScreen() {
           borderRadius: 22, padding: '10px 16px', boxShadow: 'var(--shadow-sm)',
         }}>
           <span style={{ fontFamily: DISPLAY, fontSize: 15, fontWeight: 800, letterSpacing: '-0.02em', color: C.accent }}>
-            Routa<span style={{ color: C.ink }}>.</span>
+            {BRAND.name}<span style={{ color: C.ink }}>.</span>
           </span>
           {/* `gpsDenied` is set only on PERMISSION_DENIED - a genuinely
               unavailable fix or a timeout keeps the watcher alive and stays
@@ -968,6 +979,22 @@ function TripScreen() {
             >
               {sharingPosition ? 'Stop sharing' : 'Share position'}
             </button>
+          </div>
+        )}
+
+        {/* Last train for a rail leg still ahead - estimate, never silent */}
+        {lastTrain && (
+          <div role="alert" style={{
+            margin: '0 0 16px', padding: '12px 14px', borderRadius: 'var(--radius-md)',
+            background: lastTrain.status === 'closed' ? C.error : C.accent, color: '#FFFFFF',
+          }}>
+            <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.5, display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+              <AlertTriangle size={14} strokeWidth={2.5} color="currentColor" style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>
+                {lastTrainMessage(lastTrain)}
+                {lastTrain.status === 'closed' ? '. Tap Reroute for another way.' : '. Estimate; confirm at the station.'}
+              </span>
+            </p>
           </div>
         )}
 

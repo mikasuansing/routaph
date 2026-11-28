@@ -53,6 +53,20 @@ Failure cases (contract tests): `floodAware` not a boolean → 400; flood
 data unavailable → plan still returns 200 with no `floodProne` flags and no
 `floodAware` (degrades, never errors); advisory fetch fails → treated as no
 rain.
+**Analytics side effect (2026-11-28, migration 013):** on a computed (non-cached)
+200 response, the handler calls `increment_search_count(origin_stop_id,
+dest_stop_id)` for the station the best itinerary boards at and the station
+it ends at, which adds 1 to an hourly Manila-time bucket in `search_counts`.
+No coordinates, IPs or identifiers are stored, and no per-search row is
+written (the old `search_logs` insert is removed). A failed count never
+affects the response.
+
+**Routing note (2026-11-28):** the search now costs the walk from each
+candidate alighting stop to the destination before accepting it, so a trip
+to a station never alights one stop early and walks the rest (regression:
+`lib/routing/__tests__/demoTrips.test.ts`). Walking minutes are never
+discounted below 1x under any objective.
+
 **Returns:** `{ "data": Itinerary[] }`  
 **Status codes:**
 - 200 — itineraries found

@@ -1,3 +1,4 @@
+import { BRAND } from '@/lib/brand';
 /*
  * Route-level loading UI, shown briefly while a page's JS chunk loads on
  * navigation (this app has no cacheComponents / unstable_instant enabled,
@@ -29,7 +30,7 @@ export default function Loading() {
           animation: 'pulse 1.6s ease-in-out infinite',
         }}
       >
-        Routa<span style={{ color: 'var(--color-ink)' }}>.</span>
+        {BRAND.name}<span style={{ color: 'var(--color-ink)' }}>.</span>
       </span>
     </div>
   );

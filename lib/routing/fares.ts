@@ -1,6 +1,9 @@
 import type { FareRule, Mode } from './types';
+import { FARE_CONFIG } from './fareConfig';
 
 /**
+ * Values come from ./fareConfig.ts (the single place to update fares).
+ *
  * 2026 Philippine transit fare matrix (LTFRB / DOTr), verified 2026-09-29
  * against news coverage (Philstar, Top Gear, PNA), not the LTFRB circular:
  * the LTFRB road fare hike announced Mar 19 2026 was SUSPENDED and only took
@@ -22,18 +25,11 @@ import type { FareRule, Mode } from './types';
  * These mode-level defaults are FALLBACKS; the graph loader emits per-line
  * rules from the `fares` table, which is where LRT-1 gets its real pricing.
  */
-export const DEFAULT_FARE_RULES: FareRule[] = [
-  // Road modes: LTFRB publishes a per-km rate with no ceiling, so none is
-  // invented here - a made-up cap would be a worse error than the overshoot.
-  { lineId: null, mode: 'jeepney', baseFare: 14, perKmRate: 2.00, flagDistanceKm: 4 },
-  { lineId: null, mode: 'bus', baseFare: 18, perKmRate: 2.98, flagDistanceKm: 5 },
-  // Rail: matrices with a published maximum, so the per-km approximation is
-  // clamped. The mode-level LRT cap uses LRT-2's ₱18 because that is the
-  // discounted matrix these defaults describe; LRT-1's ₱52 ceiling rides on
-  // its per-line rule from the `fares` table.
-  { lineId: null, mode: 'mrt', baseFare: 6, perKmRate: 0.48, flagDistanceKm: 0, maxFare: 14 },
-  { lineId: null, mode: 'lrt', baseFare: 8, perKmRate: 0.46, flagDistanceKm: 0, maxFare: 18 },
-];
+export const DEFAULT_FARE_RULES: FareRule[] = (['jeepney', 'bus', 'mrt', 'lrt'] as const).map(mode => ({
+  lineId: null,
+  mode,
+  ...FARE_CONFIG.modeDefaults[mode],
+}));
 
 /**
  * Resolve the fare rule that applies to a boarding: line-specific first,

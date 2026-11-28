@@ -84,8 +84,9 @@ See `supabase/migrations/` for the full DDL. Key tables:
 | `route_stops` | Ordered stop sequence per route |
 | `fares` | Base fare + per-km rate per route |
 | `eta_predictions` | Pre-computed ETA by route/segment/day-of-week/hour (1680 rows) |
-| `saved_routes` | User-saved commutes — RLS-scoped to `user_id` |
-| `search_logs` | Anonymised search events for analytics |
+| `saved_routes` | Legacy (accounts removed 2026-07-26); unused by the app |
+| `search_logs` | Legacy per-search log; no longer written since 2026-11-28 |
+| `search_counts` | Anonymous hourly counts per station pair (migration 013) |
 
 RLS is enabled on every table. See migration `002` for policies.
 
@@ -94,4 +95,4 @@ RLS is enabled on every table. See migration `002` for policies.
 - **Anon key** in browser: can only do what RLS policies allow (public reads).
 - **Service-role key** on server: bypasses RLS; used only in Route Handlers.
 - **Rate limiting**: Upstash sliding-window on `/api/v1/routes/plan`.
-- **No PII in search_logs**: only geohash-bucketed origin/destination.
+- **Aggregate analytics only**: `search_counts` holds hourly counts per station pair; no coordinates, IPs or identifiers.
