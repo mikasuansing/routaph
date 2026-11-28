@@ -1,5 +1,6 @@
 import { haversineKm, walkMinutes } from './utils';
 import { DEFAULT_FARE_RULES } from './fares';
+import { DWELL_MIN, railOps } from './railOpsConfig';
 import type { FareRule, GraphEdge, GraphNode, Line, LineData, Stop, TransitGraph } from './types';
 
 const TRANSFER_WALK_MAX_KM = 0.5;
@@ -199,12 +200,21 @@ export function buildGraphFromData(
     const sequence = stopIds.map(id => stopMap.get(id)).filter((s): s is Stop => s != null);
     linesMap.set(lineId, { line, stops: sequence });
 
+    // Rail lines are calibrated to their published end-to-end time
+    // (railOpsConfig.ts): running time = end-to-end minus dwell at every
+    // intermediate station, shared across segments by length. The engine
+    // adds the dwell back per station actually passed. Road modes keep a
+    // flat average speed.
     const speedKmh = RIDE_SPEED_KMH[line.mode] ?? 20;
+    const segKm = sequence.slice(1).map((b, i) => haversineKm(sequence[i].lat, sequence[i].lng, b.lat, b.lng));
+    const totalKm = segKm.reduce((x, y) => x + y, 0);
+    const ops = (line.mode === 'mrt' || line.mode === 'lrt') ? railOps(line.name) : undefined;
+    const railRunMin = ops ? Math.max(ops.endToEndMin - DWELL_MIN * Math.max(0, sequence.length - 2), 1) : 0;
     for (let i = 0; i < sequence.length - 1; i++) {
       const a = sequence[i];
       const b = sequence[i + 1];
-      const distKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
-      const timeMin = (distKm / speedKmh) * 60;
+      const distKm = segKm[i];
+      const timeMin = ops && totalKm > 0 ? (distKm / totalKm) * railRunMin : (distKm / speedKmh) * 60;
       const edgeAB: GraphEdge = { type: 'ride', toStopId: b.id, lineId, distKm, timeMin };
       const edgeBA: GraphEdge = { type: 'ride', toStopId: a.id, lineId, distKm, timeMin };
       nodes.get(a.id)!.edges.push(edgeAB);

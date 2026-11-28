@@ -10,12 +10,13 @@ describe('beepAdjustedFare', () => {
     expect(cash.note).toMatch(/20%/);
   });
 
-  it('MRT-3 fare is unchanged but flags that cash is not accepted', () => {
+  it('MRT-3 sells single-journey tickets at the same discounted fare (no "cash discontinued" claim)', () => {
     const leg: FareLegLike = { mode: 'mrt', line: { name: 'MRT-3' }, fare: 10 };
     expect(beepAdjustedFare(leg, true)).toEqual({ displayFare: 10 });
     const cash = beepAdjustedFare(leg, false);
     expect(cash.displayFare).toBe(10);
-    expect(cash.note).toMatch(/discontinued/i);
+    expect(cash.note).toMatch(/same discounted fare/i);
+    expect(cash.note).not.toMatch(/discontinued|required/i);
   });
 
   it('LRT-2 fare is identical either way (discount applies to both)', () => {
@@ -58,11 +59,11 @@ describe('riderFare: student discount (never stacked, lowest fare wins)', () => 
   it('LRT-1: student pays 50% of the single-journey fare, lower than full beep fare', () => {
     const leg: FareLegLike = { mode: 'lrt', line: { name: 'LRT-1' }, fare: 20 };
     const r = riderFare(leg, student);
-    expect(r.displayFare).toBeCloseTo(20 * 1.25 * 0.5, 2); // 12.50
+    expect(r.displayFare).toBe(13); // 50% of the P25 SJT = P12.50, sold as P13
     expect(r.displayFare).toBeLessThan(20);
     expect(r.note).toMatch(/single-journey/);
     // Same student fare without beep: it's bought at the counter either way.
-    expect(riderFare(leg, { hasBeep: false, isStudent: true }).displayFare).toBeCloseTo(12.5, 2);
+    expect(riderFare(leg, { hasBeep: false, isStudent: true }).displayFare).toBe(13);
   });
 
   it('bus and jeepney: 20% off under RA 11314', () => {
@@ -84,5 +85,34 @@ describe('riderFare: student discount (never stacked, lowest fare wins)', () => 
       { mode: 'bus', line: { name: 'EDSA Carousel' }, fare: 20 },
     ];
     expect(riderTotalFare(legs, student)).toBeCloseTo(10 + 16, 2);
+  });
+});
+
+describe('rounding: SJT whole pesos up, beep to the line matrix step', () => {
+  const leg = (name: string, fare: number): FareLegLike =>
+    ({ mode: name === 'MRT-3' ? 'mrt' : 'lrt', line: { name }, fare });
+  const cash = { hasBeep: false, isStudent: false };
+  const beep = { hasBeep: true, isStudent: false };
+
+  it('cash/SJT fares round UP to the next whole peso on every line', () => {
+    expect(riderFare(leg('MRT-3', 10.36), cash).displayFare).toBe(11);
+    expect(riderFare(leg('LRT-2', 15.37), cash).displayFare).toBe(16);
+    expect(riderFare(leg('LRT-1', 36.56), cash).displayFare).toBe(46); // 36.56 x 1.25 = 45.70
+    expect(riderFare(leg('MRT-3', 12), cash).displayFare).toBe(12);     // already whole
+  });
+
+  it('beep: whole pesos on MRT-3 and LRT-1, half pesos on discounted LRT-2', () => {
+    expect(riderFare(leg('MRT-3', 10.36), beep).displayFare).toBe(10);
+    expect(riderFare(leg('LRT-1', 36.56), beep).displayFare).toBe(37);
+    expect(riderFare(leg('LRT-2', 15.37), beep).displayFare).toBe(15.5);
+  });
+
+  it('LRT-1 SJT never exceeds the P55 matrix maximum', () => {
+    expect(riderFare(leg('LRT-1', 52), cash).displayFare).toBe(55);
+  });
+
+  it('road fares are not rail-rounded', () => {
+    const bus: FareLegLike = { mode: 'bus', line: { name: 'EDSA Carousel' }, fare: 25.05 };
+    expect(riderFare(bus, cash).displayFare).toBe(25.05);
   });
 });

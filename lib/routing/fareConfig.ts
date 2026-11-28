@@ -74,7 +74,37 @@ export const FARE_CONFIG = {
      * lrmc.ph 2025-04-02). Flat approximation of a stepped matrix.
      */
     lrt1CashMultiplier: 1.25,
+
+    /**
+     * MRT-3 and LRT-2 sell single-journey tickets at the same discounted
+     * price as beep: DOTr's 2026-03-20 announcement says the 50% applies to
+     * SJTs, stored-value (beep) cards and cashless payments alike (Philstar
+     * 2026-03-20). There is NO cash surcharge on these two lines.
+     */
+    sameCashPriceLines: ['MRT-3', 'LRT-2'],
   },
+
+  /**
+   * How fares are rounded for display. Fares are computed per km, so raw
+   * values like P10.36 never appear on a real ticket.
+   *  - Cash / single-journey tickets are sold in whole pesos: round UP.
+   *  - Beep deductions follow each line's matrix steps. Discounted LRT-2
+   *    beep fares include half pesos (P6.50, P16.50 in 2026 fare guides),
+   *    MRT-3 (P6-14) and LRT-1 (P16-52) beep matrices are whole pesos.
+   *    Rounded to the nearest step. TODO(verify) against the official
+   *    LRTA / DOTr-MRT3 / LRMC matrices.
+   */
+  rounding: {
+    sjtStepPesos: 1,
+    beepStepByLine: { 'MRT-3': 1, 'LRT-1': 1, 'LRT-2': 0.5 } as Record<string, number>,
+  },
+
+  /**
+   * Single-journey ticket ceilings, where the SJT matrix tops out below
+   * what beep x multiplier would give. LRT-1 SJT max P55 (lrmc.ph
+   * 2025-04-02); LRT-2 SJT max P18 (2026 fare guides; TODO(verify)).
+   */
+  sjtMaxByLine: { 'LRT-1': 55, 'LRT-2': 18, 'MRT-3': 14 } as Record<string, number>,
 
   /**
    * Student discounts. Never stacked: when more than one discount applies,

@@ -91,7 +91,11 @@ RideLeg {
   mode: "jeepney" | "bus" | "mrt" | "lrt";
   line: { id, name, mode, color };
   from: Stop; to: Stop; stops: Stop[];
-  distKm: number; durationMin: number; fare: number;
+  distKm: number;
+  durationMin: number;        // in-vehicle time; rail includes 40 s dwell per intermediate station
+  waitMin?: number;           // expected wait to board (rail: half the peak/off-peak headway)
+  transferBufferMin?: number; // set when this boarding is a transfer (rail interchange 4, road 3)
+  fare: number;
   fareRule?: { baseFare: number; perKmRate: number; flagDistanceKm: number };  // rule applied to this boarding
   floodProne?: { hazard: 2 | 3; segments: number };  // highest hazard crossed, count of flagged segments
 }
@@ -272,9 +276,12 @@ StationAccessibility {
 
 ```typescript
 RainAdvisory {
-  heavyRainExpected:      boolean;
+  level:                  "none" | "light" | "moderate" | "heavy"; // PAGASA bands: <2.5, 2.5-7.5, >=7.5 mm/h
+  floodAware:             boolean;  // moderate or worse: plan penalizes flood-prone roads
+  heavyRainExpected:      boolean;  // PAGASA "heavy" (>= 7.5 mm/h) only
   currentPrecipitationMm: number;
-  maxProbabilityPercent:  number; // over the next 6 hours
+  maxProbabilityPercent:  number;   // over the next 6 hours
+  startsAt:               string | null; // "3 PM": first rainy forecast hour (>= 70% chance)
   message:                string;
 }
 ```
@@ -282,9 +289,11 @@ RainAdvisory {
 **Notes:**
 - Backed by Open-Meteo (no API key), fixed to a single Metro-Manila-wide
   point — one citywide advisory, not per-station. See `lib/weather.ts`.
-- Cached in Redis 10 min (`weather:v1:metro-manila-advisory`); degrades to
+- Updated 2026-11-28: a 0.6 mm/h forecast used to read "Heavy rain"; levels
+  now follow PAGASA intensity bands. The planner hides the banner at `none`.
+- Cached in Redis 10 min (`weather:v2:metro-manila-advisory`); degrades to
   an uncached direct fetch when Redis is unset.
-- If Open-Meteo is unreachable, returns `heavyRainExpected: false` rather
+- If Open-Meteo is unreachable, returns `level: "none"` rather
   than an error — this is a planner-screen nudge, not a critical path.
 
 ---

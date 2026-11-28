@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { planRoute } from '../engine';
 import { getGraph } from '../graph';
 import type { Itinerary, Mode, Objective, RideLeg } from '../types';
+import { RAIL_OPS_CONFIG } from '../railOpsConfig';
 
 const STOP = {
   CUBAO_MRT3: 204,
@@ -25,6 +26,12 @@ const STOP = {
   ANTIPOLO_LRT2: 306,
   MONUMENTO_LRT1: 418,
   BACLARAN_LRT1: 401,
+  ORTIGAS_MRT3: 205,
+  NORTH_AVE_MRT3: 201,
+  EDSA_LRT1: 402,
+  VITO_CRUZ_LRT1: 405,
+  DR_SANTOS_LRT1: 441,
+  FPJ_LRT1: 420,
   MONUMENTO_CAROUSEL: 1,
   PITX_CAROUSEL: 436,
 } as const;
@@ -92,8 +99,11 @@ describe('demo trips end at the requested station', () => {
     expectDirectRide(best(plan(STOP.MONUMENTO_LRT1, STOP.BACLARAN_LRT1)), LINE.LRT1, STOP.MONUMENTO_LRT1, STOP.BACLARAN_LRT1);
   });
 
-  it('MRT-3 -> LRT-2 transfer at Cubao (Ayala -> Katipunan)', () => {
-    const it = best(plan(STOP.AYALA_MRT3, STOP.KATIPUNAN_LRT2));
+  it('MRT-3 -> LRT-2 interchange at Cubao (Ayala -> Katipunan, trains only)', () => {
+    // Trains only: with LRT-2's 2026 headway the parallel Route 3 bus can
+    // edge it out on this pair, which is a fair answer; this test is about
+    // the interchange itself.
+    const it = best(plan(STOP.AYALA_MRT3, STOP.KATIPUNAN_LRT2, { excludeModes: ['bus', 'jeepney'] }));
     const r = rides(it);
     expect(r.map(l => l.line.id)).toEqual([LINE.MRT3, LINE.LRT2]);
     expect(r[0].from.id).toBe(STOP.AYALA_MRT3);
@@ -105,6 +115,19 @@ describe('demo trips end at the requested station', () => {
     expect(walks).toHaveLength(1);
     expect(walks[0].distKm).toBeLessThan(0.5);
     expect(it.transfers).toBe(1);
+    // Interchange buffer applies to the second boarding only.
+    expect(r[0].transferBufferMin).toBeUndefined();
+    expect(r[1].transferBufferMin).toBe(RAIL_OPS_CONFIG.railInterchangeBufferMin);
+  });
+
+  it('MRT-3 -> LRT-1 transfer at EDSA-Taft (Ortigas -> Vito Cruz)', () => {
+    const it = best(plan(STOP.ORTIGAS_MRT3, STOP.VITO_CRUZ_LRT1));
+    const r = rides(it);
+    expect(r.map(l => l.line.id)).toEqual([LINE.MRT3, LINE.LRT1]);
+    expect(r[0].to.id).toBe(STOP.TAFT_MRT3);
+    expect(r[1].from.id).toBe(STOP.EDSA_LRT1);
+    expect(r[1].to.id).toBe(STOP.VITO_CRUZ_LRT1);
+    expect(it.legs.filter(l => l.type === 'walk')).toHaveLength(1);
   });
 
   it('EDSA Carousel Monumento -> PITX (bus only) rides to PITX', () => {
@@ -135,5 +158,53 @@ describe('demo trips end at the requested station', () => {
         expect(r.at(-1)?.to.id, `${a.name} -> ${b.name}`).toBe(b.id);
       }
     }
+  });
+});
+
+/**
+ * Travel times must stay within ±20% of the published end-to-end figures
+ * in railOpsConfig.ts (in-vehicle time, terminal to terminal), and every
+ * rail boarding must carry the expected platform wait.
+ */
+describe('rail travel times are calibrated to published end-to-end times', () => {
+  const within20 = (actual: number, target: number) => {
+    expect(actual).toBeGreaterThanOrEqual(target * 0.8);
+    expect(actual).toBeLessThanOrEqual(target * 1.2);
+  };
+  const cases: [string, number, number, number][] = [
+    ['MRT-3', LINE.MRT3, STOP.NORTH_AVE_MRT3, STOP.TAFT_MRT3],
+    ['LRT-1', LINE.LRT1, STOP.DR_SANTOS_LRT1, STOP.FPJ_LRT1],
+    ['LRT-2', LINE.LRT2, STOP.RECTO_LRT2, STOP.ANTIPOLO_LRT2],
+  ];
+
+  for (const [name, lineId, from, to] of cases) {
+    const ops = RAIL_OPS_CONFIG.lines[name];
+
+    it(`${name} terminal to terminal ≈ ${ops.endToEndMin} min in the train, plus the off-peak wait`, () => {
+      const it = best(plan(from, to, { excludeModes: ['bus', 'jeepney'] }));
+      const r = rides(it);
+      expect(r).toHaveLength(1);
+      expect(r[0].line.id).toBe(lineId);
+      within20(r[0].durationMin, ops.endToEndMin);
+      expect(r[0].waitMin).toBe(Math.round(ops.headwayOffPeakMin / 2));
+      within20(it.totalDurationMin, ops.endToEndMin + ops.headwayOffPeakMin / 2);
+    });
+
+    it(`${name} uses the peak headway in rush-hour mode`, () => {
+      const g = getGraph();
+      const a = g.nodes.get(from)!.stop, b = g.nodes.get(to)!.stop;
+      const its = planRoute(g, {
+        originLat: a.lat, originLng: a.lng, destLat: b.lat, destLng: b.lng,
+        departAt: DEPART, rush: true, excludeModes: ['bus', 'jeepney'],
+      });
+      expect(rides(its[0])[0].waitMin).toBe(Math.round(ops.headwayPeakMin / 2));
+    });
+  }
+
+  it('Cubao -> Ayala on MRT-3 is no longer an optimistic 12 minutes', () => {
+    const it = best(plan(STOP.CUBAO_MRT3, STOP.AYALA_MRT3));
+    // 7 of 12 MRT-3 segments, ~30 min end to end -> ~17-18 min in the train.
+    within20(rides(it)[0].durationMin, 17.5);
+    expect(it.totalDurationMin).toBeGreaterThan(17);
   });
 });

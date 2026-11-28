@@ -98,7 +98,7 @@ type StopRef = { id: number; name: string };
 /** Minimal duck-typed leg shape: works with any Itinerary.legs (server or client copies). */
 export type LegLike =
   | { type: 'walk'; durationMin: number }
-  | { type: 'ride'; mode: string; line: { name: string }; durationMin: number; from?: StopRef; to?: StopRef };
+  | { type: 'ride'; mode: string; line: { name: string }; durationMin: number; from?: StopRef; to?: StopRef; waitMin?: number; transferBufferMin?: number };
 
 /**
  * Last departure (minutes past Manila midnight) from the rider's boarding
@@ -133,6 +133,8 @@ export function checkLastTrain(legs: LegLike[], now: Date = new Date()): LastTra
 
   for (let legIndex = 0; legIndex < legs.length; legIndex++) {
     const leg = legs[legIndex];
+    // Changing lines takes time before you reach the next platform.
+    if (leg.type === 'ride') elapsedMin += leg.transferBufferMin ?? 0;
     if (leg.type === 'ride' && (leg.mode === 'mrt' || leg.mode === 'lrt')) {
       const schedule = RAIL_LAST_TRAINS[leg.line.name];
       if (schedule) {
@@ -156,7 +158,7 @@ export function checkLastTrain(legs: LegLike[], now: Date = new Date()): LastTra
         }
       }
     }
-    elapsedMin += leg.durationMin;
+    elapsedMin += leg.durationMin + (leg.type === 'ride' ? leg.waitMin ?? 0 : 0);
   }
 
   return warnings;

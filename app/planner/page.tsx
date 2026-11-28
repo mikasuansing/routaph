@@ -1,8 +1,9 @@
 'use client';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { TRIP_STORAGE_KEY } from '@/lib/trip/types';
-import { checkLastTrain, lastTrainMessage, missesLastTrain, worstLastTrainCheck } from '@/lib/routing/lastTrain';
+import { checkLastTrain, formatClockTime, lastTrainMessage, missesLastTrain, worstLastTrainCheck } from '@/lib/routing/lastTrain';
+import { isManilaRush, readDemoParams, type DemoParams } from '@/lib/demoMode';
 import { riderFare, riderTotalFare } from '@/lib/routing/beepFare';
 import { FARE_CONFIG, fareTableRows } from '@/lib/routing/fareConfig';
 import { suggestJeepneyCorridor } from '@/lib/routing/jeepneySuggest';
@@ -85,12 +86,14 @@ const FARE_REF: [string, string][] = fareTableRows();
 type CatalogStop = { id: number; name: string; lat: number; lng: number };
 
 type WalkLeg = { type: 'walk'; fromName: string; toName: string; fromLat: number; fromLng: number; toLat: number; toLng: number; distKm: number; durationMin: number };
-type RideLeg = { type: 'ride'; mode: string; line: { id: number; name: string; color: string }; from: { id: number; name: string; lat: number; lng: number }; to: { id: number; name: string; lat: number; lng: number }; stops: { id: number; name: string; lat: number; lng: number }[]; distKm: number; durationMin: number; fare: number; fareRule?: { baseFare: number; perKmRate: number; flagDistanceKm: number }; floodProne?: { hazard: 2 | 3; segments: number } };
+type RideLeg = { type: 'ride'; mode: string; line: { id: number; name: string; color: string }; from: { id: number; name: string; lat: number; lng: number }; to: { id: number; name: string; lat: number; lng: number }; stops: { id: number; name: string; lat: number; lng: number }[]; distKm: number; durationMin: number; fare: number; fareRule?: { baseFare: number; perKmRate: number; flagDistanceKm: number }; floodProne?: { hazard: 2 | 3; segments: number }; waitMin?: number; transferBufferMin?: number };
 type Leg = WalkLeg | RideLeg;
 type Itinerary = { legs: Leg[]; totalDurationMin: number; totalFare: number; transfers: number; objective: string; alternative?: true; floodAware?: true };
 type Disruption = { id: number; corridorId: number; description: string };
 type StationAccessibility = { stopId: number; feature: 'elevator' | 'escalator'; status: 'unknown' | 'operational' | 'out_of_service'; note: string | null };
-type RainAdvisory = { heavyRainExpected: boolean; message: string };
+type RainAdvisory = { level: 'none' | 'light' | 'moderate' | 'heavy'; floodAware: boolean; message: string };
+// ?rain=on stands in for a real forecast during a presentation.
+const DEMO_RAIN: RainAdvisory = { level: 'moderate', floodAware: true, message: 'Rain expected soon: jeepney/bus delays likely, consider rail (demo)' };
 // Crowdsourced vehicle estimate - see docs/api-contracts.md. Never an
 // official operator position; every surface that shows one must say so.
 type LiveVehicle = {
@@ -145,8 +148,16 @@ function matchesFilter(itin: Itinerary, f: ModeFilter): boolean {
 }
 
 /* "arrive 7:42 PM" - the split-second number a commuter actually needs */
-function arriveAt(durationMin: number): string {
-  return new Date(Date.now() + durationMin * 60_000)
+/* Real clock shifted by the ?at= demo offset (lib/demoMode.ts). */
+function demoNow(offsetMs: number | null | undefined): number {
+  return Date.now() + (offsetMs ?? 0);
+}
+const noopSubscribe = (): (() => void) => () => {};
+const readSearch = (): string => window.location.search;
+const serverSearch = (): string => '';
+
+function arriveAt(durationMin: number, nowMs: number = Date.now()): string {
+  return new Date(nowMs + durationMin * 60_000)
     .toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
 }
 
@@ -471,7 +482,16 @@ export default function Planner() {
   const [screen, setScreen] = useState<Screen>('home');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [rush, setRush] = useState(() => { const h = new Date().getHours(); return (h >= 7 && h <= 9) || (h >= 17 && h <= 19); });
+  // Rush defaults from the (demo-adjusted) Manila clock; the rider can flip it.
+  const [rush, setRush] = useState(() => isManilaRush(demoNow(
+    typeof window === 'undefined' ? null : readDemoParams(window.location.search).offsetMs,
+  )));
+  // URL overrides for presentations (lib/demoMode.ts): ?at=22:15, ?rain=on|off,
+  // ?from=..&to=.. The server renders with none, the client with the URL's.
+  const search_ = useSyncExternalStore(noopSubscribe, readSearch, serverSearch);
+  const demo: DemoParams | null = useMemo(() => (search_ ? readDemoParams(search_) : null), [search_]);
+  const nowMs = (): number => demoNow(demo?.offsetMs);
+  const autoPlanned = useRef(false);
   const [hasBeep, setHasBeep] = useState(() => {
     if (typeof window === 'undefined') return true;
     try {
@@ -506,6 +526,8 @@ export default function Planner() {
   const [disruptions, setDisruptions] = useState<Disruption[] | null>(null);
   const [accessibilityByStop, setAccessibilityByStop] = useState<Record<number, StationAccessibility[]>>({});
   const [rainAdvisory, setRainAdvisory] = useState<RainAdvisory | null>(null);
+  const shownRain: RainAdvisory | null =
+    demo?.rain === 'on' ? DEMO_RAIN : demo?.rain === 'off' ? null : rainAdvisory;
   // App-shell state (map-first, TrainSight-style): the map is the home
   // screen by default; the plan form and settings are overlays a tap opens.
   const [formOpen, setFormOpen] = useState(false);
@@ -578,7 +600,7 @@ export default function Planner() {
     let active = true;
     fetch('/api/v1/weather/advisory')
       .then(res => res.json())
-      .then((json: { data?: RainAdvisory }) => { if (active && json.data?.heavyRainExpected) setRainAdvisory(json.data); })
+      .then((json: { data?: RainAdvisory }) => { if (active && json.data && json.data.level && json.data.level !== 'none') setRainAdvisory(json.data); })
       .catch(() => { /* non-fatal - a missed nudge is not worth surfacing as an error */ });
     return () => { active = false; };
   }, []);
@@ -876,8 +898,19 @@ export default function Planner() {
   }, []);
 
   /* ── Search ──────────────────────────────────────────────────────────── */
-  async function search() {
-    const origin = originCoords(from), dest = resolveStop(to);
+  // Demo overrides travel with the plan request: the shifted departure
+  // time (rush detection, cache bucket) and a forced flood-aware setting.
+  function demoPlanFields(): { departAt?: string; floodAware?: boolean } {
+    return {
+      ...(demo?.offsetMs != null ? { departAt: new Date(nowMs()).toISOString() } : {}),
+      ...(demo?.rain ? { floodAware: demo.rain === 'on' } : {}),
+    };
+  }
+
+  async function search(names?: { from: string; to: string }) {
+    const fromName = names?.from ?? from, toName = names?.to ?? to;
+    if (names) { setFrom(names.from); setTo(names.to); }
+    const origin = originCoords(fromName), dest = resolveStop(toName);
     if (!origin || !dest) return;
     const excludeModes = MODE_GROUPS.filter(g => !enabledModes[g.key]).flatMap(g => g.engineModes);
     setError(null); setJeepneyFallback(null); setModeFilter('all'); setFormOpen(false); setScreen('loading');
@@ -890,6 +923,7 @@ export default function Planner() {
           destination: { lat: dest[0], lng: dest[1] },
           rush,
           ...(excludeModes.length > 0 ? { excludeModes } : {}),
+          ...demoPlanFields(),
         }),
       });
       const json = await res.json() as { data?: Itinerary[]; error?: { message: string } };
@@ -904,12 +938,24 @@ export default function Planner() {
         setJeepneyFallback(suggestJeepneyCorridor(origin[0], origin[1], dest[0], dest[1]));
         setFormOpen(true); setScreen('home'); return;
       }
-      setItineraries(rankByLastTrain(json.data ?? []));
+      setItineraries(rankByLastTrain(json.data ?? [], new Date(nowMs())));
       setScreen('results');
     } catch {
       setError('Network error - check your connection.'); setFormOpen(true); setScreen('home');
     }
   }
+
+  // ?from=..&to=.. : plan once, as soon as the stop catalog knows both names.
+  useEffect(() => {
+    if (autoPlanned.current || !demo?.from || !demo.to) return;
+    if (!stopCoords[demo.from] || !stopCoords[demo.to]) return;
+    autoPlanned.current = true;
+    // Runs at most once per page load (guarded by the ref), so it can't
+    // cascade; it's the same call the "Find routes" button makes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void search({ from: demo.from, to: demo.to });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo, stopCoords]);
 
   /* ── Multi-stop chaining: plan a second leg from the current itinerary's
      destination, then splice both into one combined Itinerary. Reuses the
@@ -929,7 +975,7 @@ export default function Planner() {
       const res = await fetch('/api/v1/routes/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ origin: chainOrigin, destination: { lat: dest[0], lng: dest[1] }, rush }),
+        body: JSON.stringify({ origin: chainOrigin, destination: { lat: dest[0], lng: dest[1] }, rush, ...demoPlanFields() }),
       });
       const json = await res.json() as { data?: Itinerary[]; error?: { message: string } };
       if (!res.ok || json.error || !json.data || json.data.length === 0) {
@@ -988,6 +1034,18 @@ export default function Planner() {
   return (
     <div style={{ position: 'fixed', inset: 0, fontFamily: 'Inter,system-ui,sans-serif', background: C.bg }}>
       <style>{GLOBAL}</style>
+      {/* Presentation overrides are on: say so on every screen. */}
+      {(demo?.offsetMs != null || demo?.rain) && (
+        <div style={{
+          position: 'absolute', top: 'calc(14px + env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)',
+          zIndex: 40, pointerEvents: 'none', whiteSpace: 'nowrap',
+          background: C.ink, color: C.bg, borderRadius: 'var(--radius-pill)', padding: '5px 12px',
+          fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase',
+        }}>
+          {demo?.offsetMs != null ? `Demo time: ${formatClockTime(new Date(nowMs()))}` : 'Demo'}
+          {demo?.rain ? ` · rain ${demo.rain}` : ''}
+        </div>
+      )}
 
       {/* Map layer */}
       <div ref={mapElRef} style={{ position: 'absolute', inset: 0, zIndex: 0 }} />
@@ -1060,16 +1118,16 @@ export default function Planner() {
               solid-fill full-width bar - this is the single most important
               message on the screen and needs to read as an alert, not as a
               dismissible banner blending into every other chip. */}
-          {rainAdvisory && (
+          {shownRain && (
             <div style={{
               position: 'absolute', top: statusDetail ? 172 : 110, left: 20, right: 20, zIndex: 9,
               display: 'flex', alignItems: 'flex-start', gap: 10,
               padding: '13px 14px', borderRadius: 'var(--radius-sm)',
-              background: C.card, borderLeft: `4px solid ${C.error}`,
+              background: C.card, borderLeft: `4px solid ${shownRain.level === 'light' ? C.accent : C.error}`,
               boxShadow: 'var(--shadow-md)',
             }}>
-              <AlertTriangle size={16} strokeWidth={2.5} color={C.error} style={{ flexShrink: 0, marginTop: 1 }} />
-              <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.5, color: C.ink }}>{rainAdvisory.message}</p>
+              <AlertTriangle size={16} strokeWidth={2.5} color={shownRain.level === 'light' ? C.accent : C.error} style={{ flexShrink: 0, marginTop: 1 }} />
+              <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.5, color: C.ink }}>{shownRain.message}</p>
             </div>
           )}
 
@@ -1186,7 +1244,7 @@ export default function Planner() {
 
                 {/* CTA */}
                 <button
-                  onClick={search}
+                  onClick={() => { void search(); }}
                   disabled={!canSearch}
                   style={{
                     width: '100%', border: 'none', borderRadius: 'var(--radius-pill)', padding: '17px', margin: '22px 0 0',
@@ -1379,7 +1437,7 @@ export default function Planner() {
                     : itin.objective === 'cheapest' && displayFare > minFare
                       ? 'Alternative'
                       : OBJ_LABEL[itin.objective] ?? itin.objective;
-                  const worstRail = worstLastTrainCheck(checkLastTrain(itin.legs));
+                  const worstRail = worstLastTrainCheck(checkLastTrain(itin.legs, new Date(nowMs())));
                   const missed = worstRail?.status === 'closed';
                   return (
                   <button key={idx} onClick={() => { setSelected(itin); setScreen('detail'); }}
@@ -1395,7 +1453,7 @@ export default function Planner() {
                       </span>
                     </div>
                     <p className="tnum" style={{ margin: '6px 0 0', fontSize: 14, color: C.body }}>
-                      arrive ~{arriveAt(itin.totalDurationMin)} · {itin.transfers} transfer{itin.transfers !== 1 ? 's' : ''}
+                      arrive ~{arriveAt(itin.totalDurationMin, nowMs())} · {itin.transfers} transfer{itin.transfers !== 1 ? 's' : ''}
                     </p>
                     <p style={{ margin: '4px 0 10px', fontSize: 14, fontWeight: 700, color: C.ink, letterSpacing: '-0.01em' }}>
                       {comboLabel(itin)}
@@ -1440,7 +1498,7 @@ export default function Planner() {
         const wazeUrl = destCoords
           ? `https://waze.com/ul?ll=${destCoords[0]},${destCoords[1]}&navigate=yes&utm_source=parapo`
           : `https://waze.com/ul?q=${encodeURIComponent(destName + ' Metro Manila')}&navigate=yes&utm_source=parapo`;
-        const worstRailCheck = worstLastTrainCheck(checkLastTrain(selected.legs));
+        const worstRailCheck = worstLastTrainCheck(checkLastTrain(selected.legs, new Date(nowMs())));
         const selectedRideLegs = selected.legs.filter(l => l.type === 'ride') as RideLeg[];
         const selectedDisplayFare = riderTotalFare(selectedRideLegs, farePrefs);
 
@@ -1489,7 +1547,7 @@ export default function Planner() {
                       {selected.totalDurationMin}<span style={{ fontSize: 17, fontWeight: 600, color: C.muted }}> min</span>
                     </span>
                     <p className="tnum" style={{ margin: '6px 0 0', fontSize: 14, color: C.body }}>
-                      arrive ~{arriveAt(selected.totalDurationMin)} · {selected.transfers} transfer{selected.transfers !== 1 ? 's' : ''}
+                      arrive ~{arriveAt(selected.totalDurationMin, nowMs())} · {selected.transfers} transfer{selected.transfers !== 1 ? 's' : ''}
                     </p>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -1576,6 +1634,13 @@ export default function Planner() {
                             {ride.stops.length} stop{ride.stops.length !== 1 ? 's' : ''} · {ride.distKm.toFixed(1)} km
                             {!noSchedule && ` · ${ride.durationMin} min`}
                           </p>
+                          {(ride.waitMin || ride.transferBufferMin) ? (
+                            <p className="tnum" style={{ margin: '2px 0 0', fontSize: 12, color: C.muted }}>
+                              {ride.transferBufferMin ? `~${ride.transferBufferMin} min to change` : ''}
+                              {ride.transferBufferMin && ride.waitMin ? ' · ' : ''}
+                              {ride.waitMin ? `~${ride.waitMin} min wait${noSchedule ? '' : ride.mode === 'mrt' || ride.mode === 'lrt' ? ' for the train' : ''}` : ''}
+                            </p>
+                          ) : null}
                           {noSchedule && (
                             <p style={{ margin: '2px 0 0', fontSize: 12, color: C.muted, fontStyle: 'italic' }}>
                               {t(lang, 'no_fixed_schedule')}
@@ -1641,7 +1706,7 @@ export default function Planner() {
                 <div style={{ marginTop: 28, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <button onClick={() => {
                     try { sessionStorage.setItem(TRIP_STORAGE_KEY, JSON.stringify(selected)); } catch { /* noop */ }
-                    router.push('/trip');
+                    router.push(`/trip${demo?.carry ?? ''}`);
                   }} style={{
                     width: '100%', border: 'none', borderRadius: 'var(--radius-pill)', padding: '17px',
                     fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',

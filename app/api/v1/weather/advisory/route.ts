@@ -4,7 +4,9 @@ import { fetchOpenMeteoForecast, interpretForecast } from '@/lib/weather';
 
 export const dynamic = 'force-dynamic';
 
-const CACHE_KEY = 'weather:v1:metro-manila-advisory';
+// v2 (2026-11-28): advisory gained level/floodAware/startsAt; must match
+// ADVISORY_CACHE_KEY in app/api/v1/routes/plan/route.ts.
+const CACHE_KEY = 'weather:v2:metro-manila-advisory';
 const CACHE_TTL_SEC = 600; // 10 min — Open-Meteo updates hourly at most; no need to hit it every planner load
 
 export async function GET(req: NextRequest) {
@@ -42,6 +44,6 @@ export async function GET(req: NextRequest) {
   } catch {
     // Open-Meteo down/unreachable — the planner home screen just shows no
     // banner rather than an error; this is a nudge, not a critical path.
-    return ok({ heavyRainExpected: false, currentPrecipitationMm: 0, maxProbabilityPercent: 0, message: 'Weather unavailable' });
+    return ok({ level: 'none', floodAware: false, heavyRainExpected: false, currentPrecipitationMm: 0, maxProbabilityPercent: 0, startsAt: null, message: 'Weather unavailable' });
   }
 }
