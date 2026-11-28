@@ -1,6 +1,6 @@
 # ByaHero
 
-**Live: [byahero-ph.vercel.app](https://byahero-ph.vercel.app)** — free, no sign-up, works on any phone browser.
+**Live: [byaheroph.vercel.app](https://byaheroph.vercel.app)** — free, no sign-up, works on any phone browser.
 
 A commute planner for Metro Manila that actually routes across the whole
 system — MRT, LRT, bus corridors, and jeepneys — instead of pretending only
@@ -36,7 +36,7 @@ signal-poor jeepney ride.
 
 ## Try it
 
-Just open **[byahero-ph.vercel.app](https://byahero-ph.vercel.app)** — that's
+Just open **[byaheroph.vercel.app](https://byaheroph.vercel.app)** — that's
 the whole install process. Optionally, "Add to Home Screen" from your
 phone's browser menu to make it feel like a native app icon.
 
