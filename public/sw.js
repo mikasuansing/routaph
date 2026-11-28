@@ -21,7 +21,9 @@
  */
 
 // v2: drops v1's tile cache, which held CARTO tiles stamped "API KEY REQUIRED".
-const VERSION = 'parapo-v2';
+// v3 (2026-11-28): drops the cached stop catalog so installed apps show the
+// renamed / merged stations ("Cubao (MRT-3)") on first open, not second.
+const VERSION = 'parapo-v3';
 const SHELL_CACHE = `${VERSION}-shell`;
 const DATA_CACHE  = `${VERSION}-data`;
 const TILE_CACHE  = `${VERSION}-tiles`;
