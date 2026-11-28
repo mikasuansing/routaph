@@ -108,16 +108,16 @@ export async function POST(req: NextRequest) {
  * Any failure counts as "no rain": a missing forecast must never turn the
  * penalty on and reroute everyone for nothing.
  */
-const ADVISORY_CACHE_KEY = 'weather:v1:metro-manila-advisory';
+const ADVISORY_CACHE_KEY = 'weather:v2:metro-manila-advisory';
 const ADVISORY_CACHE_TTL_SEC = 600; // matches the weather endpoint
 
 async function isHeavyRainExpected(): Promise<boolean> {
   try {
     const { redis } = await import('@/lib/redis/client');
-    const cached = await redis.get<string | { heavyRainExpected: boolean }>(ADVISORY_CACHE_KEY);
+    const cached = await redis.get<string | { floodAware: boolean }>(ADVISORY_CACHE_KEY);
     if (cached) {
       const advisory = typeof cached === 'string' ? JSON.parse(cached) : cached;
-      return advisory.heavyRainExpected === true;
+      return advisory.floodAware === true;
     }
   } catch {
     // Redis unconfigured - fall through to a live fetch
@@ -130,7 +130,7 @@ async function isHeavyRainExpected(): Promise<boolean> {
     } catch {
       // non-fatal
     }
-    return advisory.heavyRainExpected;
+    return advisory.floodAware;
   } catch {
     return false;
   }

@@ -9,6 +9,7 @@
  */
 
 import { computeFare, findFareRule } from './fares';
+import { DWELL_MIN, RAIL_OPS_CONFIG, expectedWaitMin, railOps } from './railOpsConfig';
 import { floodSegmentKey, haversineKm, nearestStops, walkMinutes } from './utils';
 import type {
   FloodHazard,
@@ -107,6 +108,29 @@ function floodLookup(segments: Map<string, FloodHazard>): FloodLookup {
 }
 
 // ---------------------------------------------------------------------------
+// Realistic rail time (railOpsConfig.ts): platform wait, station dwell and
+// interchange buffers. Rail segment times themselves are calibrated in the
+// graph builder. Peak headways apply whenever the plan is in rush mode.
+// ---------------------------------------------------------------------------
+function railOpsFor(mode: Mode, lineName: string) {
+  return mode === 'mrt' || mode === 'lrt' ? railOps(lineName) : undefined;
+}
+
+/** Expected wait on boarding: half the headway for rail, a flat estimate for road. */
+function boardingWaitMin(mode: Mode, lineName: string, peak: boolean): number {
+  const ops = railOpsFor(mode, lineName);
+  if (ops) return expectedWaitMin(ops, peak);
+  return RAIL_OPS_CONFIG.roadWaitMin[mode] ?? 0;
+}
+
+/** Buffer for changing onto `mode` after another ride. */
+function transferBufferMin(mode: Mode): number {
+  return mode === 'mrt' || mode === 'lrt'
+    ? RAIL_OPS_CONFIG.railInterchangeBufferMin
+    : RAIL_OPS_CONFIG.roadTransferBufferMin;
+}
+
+// ---------------------------------------------------------------------------
 // Priority queue (binary min-heap keyed on f = g + h)
 // g = actual weighted cost; f = priority for the heap.
 // ---------------------------------------------------------------------------
@@ -186,6 +210,7 @@ function search(
   excludeModeSet?: Set<Mode>,
   rideMult: RideMult = () => 1,
   flood: FloodLookup = NO_FLOOD,
+  peak = false,
 ): PQItem | null {
   const MAX_SPEED_KMH = 60;
 
@@ -268,8 +293,16 @@ function search(
         const hazard = flood(edge.lineId, cur.stopId, edge.toStopId);
         const floodCost = hazard ? rideTime * (FLOOD_COST_MULT[hazard] - 1) : 0;
 
+        // Wait for the train on boarding, dwell at each station passed
+        // through, and a buffer when this boarding is a transfer.
+        const ops = railOpsFor(mode, lineData?.line.name ?? '');
+        const dwell = !boarding && ops ? DWELL_MIN : 0;
+        const wait = boarding ? boardingWaitMin(mode, lineData?.line.name ?? '', peak) : 0;
+        const buffer = boarding && cur.currentLineId !== null ? transferBufferMin(mode) : 0;
+        const stepTime = rideTime + dwell + wait + buffer;
+
         const addedCost =
-          rideTime * w.timeFactor +
+          stepTime * w.timeFactor +
           transferPenalty +
           fare * w.fareFactor +
           floodCost;
@@ -285,7 +318,7 @@ function search(
           currentLineId: edge.lineId,
           f,
           g: ng,
-          actualTimeMin: cur.actualTimeMin + rideTime + transferPenalty,
+          actualTimeMin: cur.actualTimeMin + stepTime,
           actualFare: cur.actualFare + fare,
           distOnLine,
           transfers,
@@ -338,6 +371,7 @@ function reconstructItinerary(
   objective: Objective,
   rideMult: RideMult = () => 1,
   flood: FloodLookup = NO_FLOOD,
+  peak = false,
 ): Itinerary {
   // Collect path nodes bottom-up
   const chain: PQItem[] = [];
@@ -401,6 +435,14 @@ function reconstructItinerary(
       const toStop = graph.nodes.get(rideStopIds[rideStopIds.length - 1])!.stop;
       const stops = rideStopIds.map(id => graph.nodes.get(id)!.stop);
 
+      // Rail: dwell at every intermediate station, plus the expected wait
+      // for the train. A transfer onto any line adds its buffer.
+      const ops = railOpsFor(line.mode, line.name);
+      const dwellTotal = ops ? DWELL_MIN * Math.max(0, rideStopIds.length - 2) : 0;
+      const waitMin = boardingWaitMin(line.mode, line.name, peak);
+      const isTransfer = legs.some(l => l.type === 'ride');
+      const bufferMin = isTransfer ? transferBufferMin(line.mode) : 0;
+
       legs.push({
         type: 'ride',
         mode: line.mode,
@@ -409,7 +451,9 @@ function reconstructItinerary(
         to: toStop,
         stops,
         distKm: Math.round(totalDist * 10) / 10,
-        durationMin: Math.round(totalTime),
+        durationMin: Math.round(totalTime + dwellTotal),
+        ...(waitMin > 0 ? { waitMin: Math.round(waitMin) } : {}),
+        ...(bufferMin > 0 ? { transferBufferMin: bufferMin } : {}),
         fare: Math.round(totalFare * 100) / 100,
         ...(fareRule ? {
           fareRule: {
@@ -454,9 +498,26 @@ function reconstructItinerary(
     } satisfies WalkLeg);
   }
 
+  // Transfer walks can chain (stop -> stop -> stop). A rider walks that as
+  // one stretch, so show it as one step instead of "walk | walk".
+  for (let k = legs.length - 1; k > 0; k--) {
+    const a = legs[k - 1], b = legs[k];
+    if (a.type === 'walk' && b.type === 'walk') {
+      legs.splice(k - 1, 2, {
+        ...a,
+        toName: b.toName, toLat: b.toLat, toLng: b.toLng,
+        distKm: a.distKm + b.distKm,
+        durationMin: a.durationMin + b.durationMin,
+      } satisfies WalkLeg);
+    }
+  }
+
   const totalFare = legs.reduce((s, l) => s + (l.type === 'ride' ? l.fare : 0), 0);
-  const totalDuration =
-    legs.reduce((s, l) => s + l.durationMin, 0) + result.transfers * 3; // boarding time
+  // Door to door: every leg's time, plus platform waits and transfer buffers.
+  const totalDuration = legs.reduce(
+    (s, l) => s + l.durationMin + (l.type === 'ride' ? (l.waitMin ?? 0) + (l.transferBufferMin ?? 0) : 0),
+    0,
+  );
 
   return {
     legs,
@@ -517,7 +578,7 @@ export function planRoute(graph: TransitGraph, query: PlanQuery): Itinerary[] {
       // Seed the search with the access-walk cost so farther origin stops
       // are correctly penalised relative to closer ones.
       const initialG = walkMinutes(accessDist) * walkWeight(w);
-      const result = search(graph, oStop.id, destEgressMin, destLat, destLng, w, initialG, excludeLineSet, excludeModeSet, rideMult, flood);
+      const result = search(graph, oStop.id, destEgressMin, destLat, destLng, w, initialG, excludeLineSet, excludeModeSet, rideMult, flood, rush);
       if (!result) continue;
 
       if (!best || result.g < best.g) {
@@ -540,6 +601,7 @@ export function planRoute(graph: TransitGraph, query: PlanQuery): Itinerary[] {
       obj,
       rideMult,
       flood,
+      rush,
     );
 
     // Simple dedup key
@@ -589,7 +651,7 @@ export function planRoute(graph: TransitGraph, query: PlanQuery): Itinerary[] {
 
       for (const { stop: oStop, distKm: accessDist } of originCandidates) {
         const initialG = walkMinutes(accessDist) * walkWeight(w);
-        const result = search(graph, oStop.id, destEgressMin, destLat, destLng, w, initialG, without, excludeModeSet, rideMult, flood);
+        const result = search(graph, oStop.id, destEgressMin, destLat, destLng, w, initialG, without, excludeModeSet, rideMult, flood, rush);
         if (!result) continue;
         if (!best || result.g < best.g) {
           best = result;
@@ -610,6 +672,7 @@ export function planRoute(graph: TransitGraph, query: PlanQuery): Itinerary[] {
         'fastest',
         rideMult,
         flood,
+        rush,
       );
 
       // A detour several times longer isn't a real choice, it's a warning.

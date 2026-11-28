@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { TripProvider, useTripContext } from '@/lib/trip/context';
 import type { Itinerary, RideLeg, WalkLeg } from '@/lib/routing/types';
@@ -15,7 +15,12 @@ import { Check, Circle, AlertTriangle, LocateFixed } from 'lucide-react';
 import { ModeIcon } from '@/app/components/TransitIcons';
 import { addBasemap, type Basemap } from '@/lib/mapTiles';
 import { BRAND } from '@/lib/brand';
-import { checkLastTrain, lastTrainMessage, worstLastTrainCheck, type LegLike } from '@/lib/routing/lastTrain';
+import { checkLastTrain, formatClockTime, lastTrainMessage, worstLastTrainCheck, type LegLike } from '@/lib/routing/lastTrain';
+import { readDemoParams } from '@/lib/demoMode';
+
+const noopSubscribe = (): (() => void) => () => {};
+const readSearch = (): string => window.location.search;
+const serverSearch = (): string => '';
 
 /** Keyless OpenMapTiles vector tiles (ODbL) - see ADR 0004. */
 const VECTOR_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -171,6 +176,12 @@ function TripScreen() {
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(notificationPermission);
   const [lang] = useState(loadLang);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  // ?at=22:15 carried over from the planner (lib/demoMode.ts). Only the
+  // rider-facing clock shifts (arrival time, last-train check); GPS
+  // staleness keeps using the real clock.
+  const tripSearch = useSyncExternalStore(noopSubscribe, readSearch, serverSearch);
+  const demoOffset = useMemo(() => (tripSearch ? readDemoParams(tripSearch).offsetMs : null), [tripSearch]);
+  const clockNow = nowTick + (demoOffset ?? 0);
   // True once the WebGL navigation map is live; false on the flat fallback.
   const [navMap, setNavMap] = useState(false);
   // Camera locked to the rider. Dragging the map releases it, the way a
@@ -701,12 +712,13 @@ function TripScreen() {
   const overallProgress = totalTripKm > 0
     ? Math.min(1, (kmBeforeCurrentLeg + currentLegDoneKm) / totalTripKm)
     : 0;
-  const remainingMin = itinerary.legs.slice(currentLegIndex + 1).reduce((sum, l) => sum + l.durationMin, 0)
+  const remainingMin = itinerary.legs.slice(currentLegIndex + 1)
+    .reduce((sum, l) => sum + l.durationMin + (l.type === 'ride' ? (l.waitMin ?? 0) + (l.transferBufferMin ?? 0) : 0), 0)
     + (eta ?? (currentLeg?.durationMin ?? 0));
   // nowTick (not Date.now() inline) - it's the same "tick every 5s while a
   // trip is active" state already used above for signal-staleness, kept
   // pure to render the same way.
-  const arriveClock = new Date(nowTick + remainingMin * 60_000)
+  const arriveClock = new Date(clockNow + remainingMin * 60_000)
     .toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
 
   // Last-train warning for the rail legs still AHEAD of the rider. The
@@ -715,7 +727,7 @@ function TripScreen() {
   const upcomingLegs: LegLike[] = currentLeg
     ? [{ type: 'walk', durationMin: eta ?? currentLeg.durationMin }, ...itinerary.legs.slice(currentLegIndex + 1)]
     : [];
-  const lastTrain = status === 'active' ? worstLastTrainCheck(checkLastTrain(upcomingLegs, new Date(nowTick))) : null;
+  const lastTrain = status === 'active' ? worstLastTrainCheck(checkLastTrain(upcomingLegs, new Date(clockNow))) : null;
 
   const wazeUrl = originalDest
     ? `https://waze.com/ul?ll=${originalDest.lat},${originalDest.lng}&navigate=yes&utm_source=parapo`
@@ -724,6 +736,16 @@ function TripScreen() {
   return (
     <div style={{ position: 'fixed', inset: 0, background: C.bg, color: C.ink, fontFamily: 'Inter,system-ui,sans-serif', overflow: 'hidden' }}>
       <style>{GLOBAL}</style>
+      {demoOffset !== null && (
+        <div style={{
+          position: 'absolute', top: 'calc(14px + env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)',
+          zIndex: 40, pointerEvents: 'none', whiteSpace: 'nowrap',
+          background: C.ink, color: C.bg, borderRadius: 'var(--radius-pill)', padding: '5px 12px',
+          fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase',
+        }}>
+          Demo time: {formatClockTime(new Date(clockNow))}
+        </div>
+      )}
 
       {/* Full-bleed map, same shell as the planner. A trip is a navigation
           task, so the map should be the screen rather than a panel at the
@@ -745,6 +767,7 @@ function TripScreen() {
           <span style={{ fontFamily: DISPLAY, fontSize: 15, fontWeight: 800, letterSpacing: '-0.02em', color: C.accent }}>
             {BRAND.name}<span style={{ color: C.ink }}>.</span>
           </span>
+
           {/* `gpsDenied` is set only on PERMISSION_DENIED - a genuinely
               unavailable fix or a timeout keeps the watcher alive and stays
               on "Finding your location". So this state is "blocked", and

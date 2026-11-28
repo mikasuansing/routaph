@@ -3,24 +3,25 @@
  * Pure, zero framework imports. Every number comes from ./fareConfig.ts.
  *
  * This does NOT change the engine's computed fare (lib/routing/fares.ts):
- * that fare is the regular beep/stored-value price, the baseline every DB
- * fare row and the DOTr matrices are quoted in. This module only adjusts
- * the DISPLAYED number for the rider's own situation:
+ * that fare is the per-km beep/stored-value estimate the router optimizes
+ * on. This module turns it into what the rider would actually pay:
  *
- * Beep vs cash
- * - LRT-1 (LRMC, not covered by the DOTr discount): cash/SJT costs ~25%
- *   more than beep. Flat approximation of a stepped matrix.
- * - MRT-3: single-journey tickets were discontinued in 2026, so beep is
- *   required. Cash shows a note, not a different number.
- * - LRT-2: the 2026 DOTr 50% applies to beep and cash alike.
- * - Bus, jeepney: no beep-specific pricing.
+ * Beep vs cash (single-journey ticket, SJT)
+ * - MRT-3 and LRT-2: the 2026 DOTr 50% applies to SJTs, beep and cashless
+ *   alike, so cash costs the same discounted fare (rounded up to whole
+ *   pesos, because SJTs are sold in whole pesos).
+ * - LRT-1 (LRMC, not covered by the DOTr discount): SJT costs ~25% more
+ *   than beep, capped at the SJT matrix maximum.
+ * - Beep amounts are rounded to the line's matrix step (whole pesos, or
+ *   half pesos on discounted LRT-2).
+ * - Bus, jeepney: paid in cash to the driver/conductor; no beep pricing.
  *
  * Student (FARE_CONFIG.student)
  * Discounts are NEVER stacked. When several could apply, the rider is shown
  * the LOWEST resulting fare, with a note saying which one it is.
  * - LRT-1: 50% off the single-journey ticket (school ID at the counter).
- *   Beep isn't eligible, so the student SJT (0.5 x 1.25 x beep fare) beats
- *   paying full beep fare. Shown whether or not the rider has beep.
+ *   Beep isn't eligible, so the student SJT beats paying full beep fare.
+ *   Shown whether or not the rider has beep.
  * - MRT-3 / LRT-2: the student 50% and the general 50% are both "half the
  *   regular fare", so the student price equals what everyone already pays.
  * - Bus / jeepney: 20% off under RA 11314.
@@ -39,21 +40,37 @@ export type FareLegLike = { mode: string; line: { name: string }; fare: number }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+const RAIL_LINES = ['MRT-3', 'LRT-1', 'LRT-2'];
+const isRail = (leg: FareLegLike): boolean => RAIL_LINES.includes(leg.line.name);
+
+/** Beep deduction: the per-km estimate snapped to the line's matrix step. */
+function beepPrice(leg: FareLegLike): number {
+  const step = FARE_CONFIG.rounding.beepStepByLine[leg.line.name] ?? 0.01;
+  return round2(Math.round(leg.fare / step) * step);
+}
+
+/** Single-journey ticket before any student discount, uncapped and unrounded. */
+function sjtBase(leg: FareLegLike): number {
+  const mult = leg.line.name === 'LRT-1' ? FARE_CONFIG.beep.lrt1CashMultiplier : 1;
+  const max = FARE_CONFIG.sjtMaxByLine[leg.line.name];
+  const raw = leg.fare * mult;
+  return max !== undefined ? Math.min(raw, max) : raw;
+}
+
+/** Cash/SJT: sold in whole pesos, so always round UP. */
+function ceilPesos(n: number): number {
+  const step = FARE_CONFIG.rounding.sjtStepPesos;
+  return Math.ceil(n / step - 1e-9) * step;
+}
+
 function nonStudentFare(leg: FareLegLike, hasBeep: boolean): BeepFareAdjustment {
+  if (!isRail(leg)) return { displayFare: round2(leg.fare) };
+  if (hasBeep) return { displayFare: beepPrice(leg) };
+  const sjt = ceilPesos(sjtBase(leg));
   if (leg.line.name === 'LRT-1') {
-    if (hasBeep) return { displayFare: leg.fare };
-    return {
-      displayFare: round2(leg.fare * FARE_CONFIG.beep.lrt1CashMultiplier),
-      note: 'Cash/SJT ~20% more than Beep on LRT-1',
-    };
+    return { displayFare: sjt, note: 'Single-journey ticket: ~20% more than Beep on LRT-1' };
   }
-  if (leg.line.name === 'MRT-3' && !hasBeep) {
-    return { displayFare: leg.fare, note: 'Cash tickets discontinued — Beep card required at MRT-3' };
-  }
-  if (leg.line.name === 'LRT-2' && !hasBeep) {
-    return { displayFare: leg.fare, note: 'Same discounted fare on cash or Beep' };
-  }
-  return { displayFare: leg.fare };
+  return { displayFare: sjt, note: 'Single-journey ticket: same discounted fare as Beep, in whole pesos' };
 }
 
 /** The fare this rider would actually pay on one ride leg, as an estimate. */
@@ -72,12 +89,14 @@ export function riderFare(leg: FareLegLike, prefs: RiderFarePrefs): BeepFareAdju
         note: 'Student 50% equals the current 50% discount for everyone (not stacked)',
       };
     }
-    // LRT-1: the student discount is on the single-journey ticket.
-    const sjt = leg.fare * FARE_CONFIG.beep.lrt1CashMultiplier;
-    const studentFare = s.railSjtOnly ? sjt * (1 - s.railRate) : leg.fare * (1 - s.railRate);
+    // LRT-1: the student discount is on the single-journey ticket,
+    // which is sold in whole pesos.
+    const studentFare = s.railSjtOnly
+      ? ceilPesos(sjtBase(leg) * (1 - s.railRate))
+      : beepPrice({ ...leg, fare: leg.fare * (1 - s.railRate) });
     if (studentFare < regular.displayFare) {
       return {
-        displayFare: round2(studentFare),
+        displayFare: studentFare,
         note: s.railSjtOnly
           ? 'Student 50% on a single-journey ticket: buy at the counter with your school ID'
           : 'Student 50%: show your school ID',

@@ -100,6 +100,10 @@ export type RideLeg = {
   distKm: number;
   durationMin: number;
   fare: number;
+  /** Expected wait to board, minutes (rail: half the headway; road: flat estimate). */
+  waitMin?: number;
+  /** Set when this boarding is a transfer: stairs/turnstiles/boarding buffer, minutes. */
+  transferBufferMin?: number;
   // Rule actually applied to this boarding, so the UI can show the
   // computation (base + per-km beyond the flag distance) honestly.
   fareRule?: { baseFare: number; perKmRate: number; flagDistanceKm: number };

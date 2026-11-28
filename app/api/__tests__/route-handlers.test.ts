@@ -36,7 +36,7 @@ vi.mock('@/lib/weather', () => ({
     hourly: { precipitation_probability: [10, 10], rain: [0, 0] },
   }),
   interpretForecast: vi.fn().mockReturnValue({
-    heavyRainExpected: false, currentPrecipitationMm: 0, maxProbabilityPercent: 10, message: 'No heavy rain expected',
+    level: 'none', floodAware: false, heavyRainExpected: false, currentPrecipitationMm: 0, maxProbabilityPercent: 10, startsAt: null, message: 'No rain expected',
   }),
 }));
 
@@ -152,7 +152,8 @@ describe('POST /api/v1/routes/plan (flood-aware)', () => {
       // Queued only when a test will consume it: an unconsumed Once value
       // would leak into the next test's forecast.
       vi.mocked(weather.interpretForecast).mockReturnValueOnce({
-        heavyRainExpected: !!opts.heavyRain, currentPrecipitationMm: 0, maxProbabilityPercent: 0, message: '',
+        level: opts.heavyRain ? 'heavy' : 'none', floodAware: !!opts.heavyRain, heavyRainExpected: !!opts.heavyRain,
+        currentPrecipitationMm: 0, maxProbabilityPercent: 0, startsAt: null, message: '',
       });
     }
     const { POST } = await import('../v1/routes/plan/route');
