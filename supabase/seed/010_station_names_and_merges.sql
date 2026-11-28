@@ -1,8 +1,11 @@
 -- 010: one name format for stations, and one record per physical station
 --
--- STATUS: written 2026-11-28, NOT YET APPLIED. Data-only (no schema change).
--- Review the list in the PR / chat, then run in the Supabase SQL editor.
--- Runs in one transaction; re-running is harmless (every step is guarded).
+-- STATUS: APPLIED to production 2026-11-28 (via the Supabase SQL editor;
+-- verified: 120 stops, 0 duplicate names, Route 3 + Katipunan jeepney point
+-- at the LRT-2 station records). Data-only (no schema change).
+-- Re-running is harmless: every step is guarded and becomes a no-op.
+-- The merge list is a session temp table (not ON COMMIT DROP), because the
+-- Supabase SQL editor may commit statement by statement.
 --
 -- FORMAT: "<Station name> (<Line>)", e.g. "Boni (MRT-3)", "Cubao (LRT-2)",
 -- "Ayala (Carousel)". Jeepney and Route 3 street stops keep their names.
@@ -17,12 +20,13 @@
 -- 895 m). Merging would hide a real walk. They get distinct names instead.
 --
 -- After running: the app's graph cache refreshes within 5 minutes.
--- The code seed (lib/routing/graph.ts) is updated to mirror this.
+-- The code seed (lib/routing/graph.ts) mirrors this (checked name by name).
 
 BEGIN;
 
 -- ── 1. Merges: repoint references, then delete the duplicate ───────────────
-CREATE TEMP TABLE station_merge (dup_id bigint PRIMARY KEY, keep_id bigint NOT NULL) ON COMMIT DROP;
+CREATE TEMP TABLE IF NOT EXISTS station_merge (dup_id bigint PRIMARY KEY, keep_id bigint NOT NULL);
+TRUNCATE station_merge;
 INSERT INTO station_merge (dup_id, keep_id) VALUES
   (507, 306),  -- LRT Antipolo Station            -> Antipolo (LRT-2)
   (510, 305),  -- LRT Marikina-Pasig Station      -> Marikina-Pasig (LRT-2)
@@ -147,5 +151,7 @@ BEGIN
     RAISE EXCEPTION 'duplicate stop names after rename; aborting';
   END IF;
 END $$;
+
+DROP TABLE IF EXISTS station_merge;
 
 COMMIT;

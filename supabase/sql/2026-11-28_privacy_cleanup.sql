@@ -1,8 +1,11 @@
 -- Privacy cleanup of leftover data (2026-11-28)
 --
--- STATUS: NOT APPLIED. Needs the owner's OK. Deletes data; cannot be undone.
--- Run AFTER migration 013 is applied and the new app version is deployed
--- (so nothing writes to search_logs any more).
+-- STATUS: APPLIED to production 2026-11-28 by the owner (Supabase SQL editor).
+-- Verified after: search_logs 0, saved_routes 0, trip_history 0,
+-- auth.users 0, crowd_reports with user_id/geom 0 (2 reports kept).
+-- The production build deployed at that time still inserted into
+-- search_logs; once the new version is live nothing writes there. If rows
+-- reappear before then, re-run step 1 only.
 --
 -- Live state found by the 2026-11-28 audit (read-only queries):
 --   search_logs    222 rows (2026-07-02..2026-11-28): per-search ~1 km cells + exact time
