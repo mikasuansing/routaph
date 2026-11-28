@@ -1,6 +1,6 @@
-# Routa
+# ByaHero
 
-**Live: [parapo-chi.vercel.app](https://parapo-chi.vercel.app)** — free, no sign-up, works on any phone browser.
+**Live: [byahero-ph.vercel.app](https://byahero-ph.vercel.app)** — free, no sign-up, works on any phone browser.
 
 A commute planner for Metro Manila that actually routes across the whole
 system — MRT, LRT, bus corridors, and jeepneys — instead of pretending only
@@ -15,7 +15,7 @@ signal-poor jeepney ride.
 - **Plan a trip** — pick two stops (or drop a pin anywhere on the map) and
   get real routed itineraries across rail, bus, and jeepney, ranked by
   fastest / fewest transfers / cheapest, with a full fare breakdown per leg.
-- **Live trip tracking** — once you start a trip, Routa follows your GPS,
+- **Live trip tracking** — once you start a trip, ByaHero follows your GPS,
   auto-advances to the next leg as you approach each stop, and tells you
   when to get off — without you having to keep checking the screen.
 - **Disruption-aware rerouting** — if a line goes down mid-trip, tap "I'm
@@ -23,7 +23,7 @@ signal-poor jeepney ride.
   surfaces ride-hailing fare estimates as a fallback (estimate only, never
   a live price, never processes payment).
 - **Honest jeepney handling** — traditional jeepneys have no fixed schedule
-  and no fixed stops. Routa never fabricates an ETA for one; it shows a
+  and no fixed stops. ByaHero never fabricates an ETA for one; it shows a
   fare range and a real corridor instead of pretending to know an arrival
   time nobody could know.
 - **No accounts, no tracking of you** — there is no login. Nothing you
@@ -36,7 +36,7 @@ signal-poor jeepney ride.
 
 ## Try it
 
-Just open **[parapo-chi.vercel.app](https://parapo-chi.vercel.app)** — that's
+Just open **[byahero-ph.vercel.app](https://byahero-ph.vercel.app)** — that's
 the whole install process. Optionally, "Add to Home Screen" from your
 phone's browser menu to make it feel like a native app icon.
 
